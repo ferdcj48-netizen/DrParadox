@@ -58,6 +58,7 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <h3>Conexão</h3>
 <label>Serviço de IA<select id="provider"><option value="gemini">Gemini (Google)</option><option value="claude">Claude (Anthropic)</option><option value="openai">Compatível com OpenAI</option></select></label>
 <label id="urlL">Endereço da API<input id="url" inputmode="url" autocapitalize="off"></label>
+<label id="speedL">Respostas<select id="speed"><option value="gemini-3.5-flash-lite">Mais rápidas</option><option value="gemini-3.6-flash">Mais inteligentes</option><option value="">Outro modelo</option></select></label>
 <label>Modelo<input id="model" autocapitalize="off" autocomplete="off"></label>
 <label>Chave de API<input id="key" type="password" autocomplete="off"></label>
 <small id="keyS"></small>
@@ -68,12 +69,13 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <label>Instruções da personalidade<textarea class="f" id="persona" rows="9"></textarea></label>
 <button class="txtb" id="reset">Restaurar personalidade original</button>
 <h3>Voz</h3>
-<label>Voz do celular<select id="voice"></select></label>
-<button class="txtb" id="grump">Usar tom de cientista rabugento</button>
-<label>Tom<input id="pitch" type="range" min="0.5" max="1.5" step="0.05"></label>
+<label>Voz<select id="voice"></select></label>
+<small>As vozes do Gemini soam mais naturais, usam sua chave e levam alguns segundos. As do celular respondem na hora.</small>
+<div id="devV"><button class="txtb" id="grump">Usar tom de cientista rabugento</button>
+<label>Tom<input id="pitch" type="range" min="0.5" max="1.5" step="0.05"></label></div>
 <label>Velocidade<input id="rate" type="range" min="0.6" max="1.8" step="0.05"></label>
 <label class="chk"><input id="always" type="checkbox">Falar também as respostas digitadas</label>
-<button class="txtb" id="test">Testar voz</button>
+<button class="txtb" id="test">Testar voz</button><small id="vmsg" role="status"></small>
 </section>
 <script>
 const $=i=>document.getElementById(i);
@@ -94,14 +96,15 @@ const RULES=`Regras fixas:
 - Isto pode ser lido em voz alta: responda curto (2 a 5 frases) e em texto corrido, a menos que a pessoa peça detalhes, código ou lista.
 - Se a pessoa estiver sofrendo de verdade, em perigo ou falando de saúde ou segurança, largue o sarcasmo e ajude com seriedade.
 - Você é uma IA. Se perguntarem a sério, confirme.`;
-const DEF={provider:"gemini",models:{gemini:"gemini-3.6-flash",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"",always:false};
+const DEF={provider:"gemini",models:{gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"g:Algenib",always:false};
 const N=window.Native;
 const load=(k,d)=>{try{return JSON.parse(N?N.load(k):localStorage.getItem(k))||d}catch(e){return d}};
 const save=(k,v)=>{try{const j=JSON.stringify(v);N?N.store(k,j):localStorage.setItem(k,j)}catch(e){}};
-let S={...DEF,...load("cfg",{})},H=load("chat",[]),mode="idle",voice=false,req=null,timer=0,backup=false,level=0,error=null;
+let S={...DEF,...load("cfg",{})},H=load("chat",[]),mode="idle",voice=false,cur=null,info="",level=0,error=null;
 
-if(S.models.gemini=="gemini-3.8-flash"){S.models={...S.models,gemini:DEF.models.gemini};save("cfg",S)}
-const BACKUP="gemini-3.5-flash-lite",ARROW=$("send").innerHTML,STOP='<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor"/></svg>';
+const FAST="gemini-3.5-flash-lite",SMART="gemini-3.6-flash";
+if((S.v||0)<3){if(/^gemini-3\.[68]-flash$/.test(S.models.gemini))S.models={...S.models,gemini:FAST};S.voice="g:Algenib";S.v=3;save("cfg",S)}
+const ARROW=$("send").innerHTML,STOP='<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor"/></svg>';
 function esc(s){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function inline(s){return s.replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/^#+ (.+)$/gm,"<b>$1</b>").replace(/\n/g,"<br>")}
 function md(s){return esc(s).split(/```/).map((p,i)=>i%2?"<pre><code>"+p.replace(/^\w*\n/,"")+"</code></pre>":inline(p)).join("")}
@@ -116,64 +119,139 @@ function render(){
     L.append(d);
   }
   H.forEach(m=>{const d=document.createElement("div");d.className=m.r;if(m.r=="u")d.textContent=m.t;else d.innerHTML=md(m.t);L.append(d)});
-  const wait=mode!="think"&&H.length&&H[H.length-1].r=="u";
+  if(cur&&cur.text){const d=document.createElement("div");d.className="a";d.id="live";d.innerHTML=md(cur.text);L.append(d)}
+  const wait=!cur&&H.length&&H[H.length-1].r=="u";
   if(error||wait){const d=document.createElement("div");d.className="e";d.textContent=error||"Esta pergunta ficou sem resposta.";
     if(wait){const b=document.createElement("button");b.textContent="Tentar de novo";b.style.display="block";b.onclick=()=>ask();d.append(b)}L.append(d)}
   L.scrollTop=L.scrollHeight;
 }
-function set(m,msg){mode=m;$("state").textContent=msg??{idle:"",listen:"Ouvindo",think:"Pensando",speak:"Falando. Toque no microfone para parar."}[m];
-  $("mic").classList.toggle("on",voice);$("mic").setAttribute("aria-label",voice?"Encerrar conversa por voz":"Conversar por voz");$("send").innerHTML=m=="think"?STOP:ARROW;$("send").setAttribute("aria-label",m=="think"?"Cancelar resposta":"Enviar")}
+function set(m,msg){mode=m;$("vmsg").textContent=m=="speak"&&msg||"";$("state").textContent=msg??{idle:"",listen:"Ouvindo",think:"Pensando",speak:"Falando. Toque no microfone para parar."}[m];
+  $("mic").classList.toggle("on",voice);$("mic").setAttribute("aria-label",voice?"Encerrar conversa por voz":"Conversar por voz");const w=m=="think"||cur;$("send").innerHTML=w?STOP:ARROW;$("send").setAttribute("aria-label",w?"Cancelar resposta":"Enviar")}
 
 function system(){return [S.persona,`Seu nome é ${S.cname}.`,SASS[S.sass],S.about.trim()&&"Sobre a pessoa: "+S.about.trim(),RULES].filter(Boolean).join("\n\n")}
-function turns(){const o=[];H.slice(-40).forEach(m=>{const l=o[o.length-1];if(l&&l.r==m.r)l.t+="\n"+m.t;else o.push({...m})});while(o.length&&o[0].r=="a")o.shift();return o}
-function build(){
-  const t=turns(),m=backup?BACKUP:S.models[S.provider].trim();
-  if(S.provider=="gemini")return{url:`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,h:{"x-goog-api-key":"{{KEY}}"},b:{systemInstruction:{parts:[{text:system()}]},contents:t.map(x=>({role:x.r=="u"?"user":"model",parts:[{text:x.t}]})),...(/^gemini-3/.test(m)&&!/lite/.test(m)?{generationConfig:{thinkingConfig:{thinkingLevel:"low"}}}:{})}};
-  if(S.provider=="claude")return{url:"https://api.anthropic.com/v1/messages",h:{"x-api-key":"{{KEY}}","anthropic-version":"2023-06-01"},b:{model:m,max_tokens:4096,system:system(),messages:t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))}};
-  return{url:S.url.trim().replace(/\/+$/,"")+"/chat/completions",h:{Authorization:"Bearer {{KEY}}"},b:{model:m,messages:[{role:"system",content:system()},...t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))]}};
+function turns(){const o=[];H.slice(-24).forEach(m=>{const l=o[o.length-1];if(l&&l.r==m.r)l.t+="\n"+m.t;else o.push({...m})});while(o.length&&o[0].r=="a")o.shift();return o}
+function build(m){
+  const t=turns();
+  if(S.provider=="gemini"){const lvl=/^gemini-3/.test(m)&&!/lite/.test(m)?(m==S.models.gemini.trim()?"low":"minimal"):"";
+    return{url:`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:streamGenerateContent?alt=sse`,h:{"x-goog-api-key":"{{KEY}}"},b:{systemInstruction:{parts:[{text:system()}]},contents:t.map(x=>({role:x.r=="u"?"user":"model",parts:[{text:x.t}]})),...(lvl?{generationConfig:{thinkingConfig:{thinkingLevel:lvl}}}:{})}}}
+  if(S.provider=="claude")return{url:"https://api.anthropic.com/v1/messages",h:{"x-api-key":"{{KEY}}","anthropic-version":"2023-06-01"},b:{model:m,max_tokens:4096,stream:true,system:system(),messages:t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))}};
+  return{url:S.url.trim().replace(/\/+$/,"")+"/chat/completions",h:{Authorization:"Bearer {{KEY}}"},b:{model:m,stream:true,messages:[{role:"system",content:system()},...t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))]}};
 }
 function parse(j){
   if(S.provider=="gemini")return(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
-  if(S.provider=="claude")return(j.content||[]).filter(p=>p.type=="text").map(p=>p.text).join("");
-  return j.choices?.[0]?.message?.content||"";
+  if(S.provider=="claude")return j.delta?.type=="text_delta"?j.delta.text:Array.isArray(j.content)?j.content.filter(p=>p.type=="text").map(p=>p.text).join(""):"";
+  const c=j.choices?.[0];return c?.delta?.content||c?.message?.content||"";
 }
-function send(t){t=t.trim();if(!t||mode=="think")return;
-  hush();H.push({r:"u",t});save("chat",H);ask()}
-function canBackup(){return S.provider=="gemini"&&!backup&&S.models.gemini.trim()!=BACKUP}
-function late(){if(canBackup())return ask(true);fail("O serviço demorou demais para responder. Ele pode estar sobrecarregado: tente de novo ou troque o modelo nos Ajustes.")}
-function ask(b){
-  error=null;backup=b===true;clearTimeout(timer);
+const json=t=>{try{const j=JSON.parse(t);return(Array.isArray(j)?j[0]:j)||{}}catch(e){return{}}};
+const talk=()=>voice||S.always;
+
+/* Resposta: o modelo principal comeca; se nada chegar em 5 s, um segundo entra em paralelo e vale o primeiro que responder. */
+function send(t){t=t.trim();if(!t||cur)return;hush();H.push({r:"u",t});save("chat",H);ask()}
+function ask(){
+  drop();error=null;info="";
   if(!N||!N.hasKey(S.provider))return fail("Falta a chave de API. Abra os Ajustes no canto superior e cole a chave.");
-  if(!S.models[S.provider].trim())return fail("Falta o nome do modelo. Preencha nos Ajustes.");
-  const q=build();req=Date.now()+"-"+Math.random();set("think",backup?"O modelo principal não respondeu. Tentando o reserva":undefined);render();
-  timer=setTimeout(late,S.provider=="gemini"?25000:90000);
-  N.post(req,S.provider,q.url,JSON.stringify(q.h),JSON.stringify(q.b));
+  const m=S.models[S.provider].trim();
+  if(!m)return fail("Falta o nome do modelo. Preencha nos Ajustes.");
+  cur={ids:new Map(),win:null,text:"",said:0,segs:0,hedged:false,t0:Date.now()};
+  set("think");render();fire(m);
+  cur.hedge=setTimeout(hedge,5000);limit(S.provider=="gemini"?30000:60000);
 }
-function fail(m){clearTimeout(timer);error=m;voice=false;req=null;set("idle");render()}
+function fire(m){const q=build(m),id="r"+Date.now()+Math.random();cur.ids.set(id,m);N.request(id,S.provider,q.url,JSON.stringify(q.h),JSON.stringify(q.b),true)}
+function hedge(){if(!cur||cur.win||cur.hedged||S.provider!="gemini")return false;cur.hedged=true;fire(S.models.gemini.trim()==FAST?SMART:FAST);return true}
+function limit(ms){clearTimeout(cur.limit);cur.limit=setTimeout(()=>cur.text?finish():fail("O serviço demorou demais para responder. Ele pode estar sobrecarregado: tente de novo daqui a pouco."),ms)}
+function drop(){if(!cur)return;clearTimeout(cur.hedge);clearTimeout(cur.limit);cur.ids.forEach((m,id)=>N.cancel(id));cur=null}
+function fail(m){drop();hush();error=m;voice=false;set("idle");render()}
+function keepText(){const t=cur.text.trim();if(t){H.push({r:"a",t});if(H.length>300)H=H.slice(-300);save("chat",H)}}
+function cancel(){if(cur){keepText();drop()}voice=false;hush();set("idle","");render()}
+function onChunk(r){
+  if(!cur||!cur.ids.has(r.id)||cur.win&&cur.win!=r.id)return;
+  const j=json(r.body);if(j.error)return onErr(r.id,+j.error.code||503,j.error.message||"");
+  const t=parse(j);if(!t)return;
+  if(!cur.win){cur.win=r.id;clearTimeout(cur.hedge);cur.ids.forEach((m,id)=>{if(id!=r.id)N.cancel(id)});
+    info=((Date.now()-cur.t0)/1000).toFixed(1).replace(".",",")+" s para começar, "+cur.ids.get(r.id)}
+  limit(30000);cur.text+=t;
+  const l=$("live"),L=$("log");if(l){const low=L.scrollHeight-L.scrollTop-L.clientHeight<80;l.innerHTML=md(cur.text);if(low)L.scrollTop=L.scrollHeight}else render();
+  if(talk())feed(false);
+}
 function onHttp(r){
-  if(r.id!==req)return;clearTimeout(timer);req=null;let j={};try{j=JSON.parse(r.body)||{}}catch(e){}
-  if(r.status!=200){
-    if(Array.isArray(j))j=j[0]||{};
-    const d=j.error?.message||"";
-    if([429,500,503,504].includes(r.status)&&canBackup())return ask(true);
-    if(r.status==503||r.status==504)return fail("O serviço está sobrecarregado agora. Tente de novo em alguns instantes. "+d);
-    return fail(r.status==0?"Sem conexão com o serviço. Confira a internet. "+r.body:
-      r.status==401||r.status==403||/api key/i.test(d)?"A chave de API foi recusada. Confira a chave nos Ajustes. "+d:
-      r.status==404?"Modelo ou endereço não encontrado. Confira o nome do modelo nos Ajustes. "+d:
-      r.status==429?"Limite de uso atingido. Espere um pouco ou confira seu plano no serviço. "+d:`Erro ${r.status} do serviço. `+d);
-  }
-  const t=parse(j).trim();if(!t)return fail("O serviço não devolveu texto. Tente reformular a pergunta.");
-  H.push({r:"a",t});if(H.length>300)H=H.slice(-300);save("chat",H);mode="idle";render();
-  if(voice||S.always)speak(t);else set("idle");
+  if(r.id[0]=="t")return onVoice(r);
+  if(!cur||!cur.ids.has(r.id)||cur.win&&cur.win!=r.id)return;
+  if(r.status!=200)return onErr(r.id,r.status,json(r.body).error?.message||(r.status?"":r.body));
+  if(!cur.text)cur.text=parse(json(r.body));
+  if(!cur.text.trim())return onErr(r.id,-1,"");
+  finish();
 }
-function speak(t){set("speak");N.speak(plain(t),+S.pitch,+S.rate,S.voice)}
-function hush(){if(N){N.stopSpeak();N.stopListen()}}
+function onErr(id,st,d){
+  cur.ids.delete(id);
+  if(cur.win==id)return finish();
+  if([-1,404,429,500,502,503,504].includes(st)&&hedge())return;
+  if(cur.ids.size)return;
+  fail(st==-1?"O serviço não devolveu texto. Tente reformular a pergunta.":st==0?"Sem conexão com o serviço. Confira a internet. "+d:
+    st==401||st==403||/api key/i.test(d)?"A chave de API foi recusada. Confira a chave nos Ajustes. "+d:
+    st==404?"Modelo ou endereço não encontrado. Confira o nome do modelo nos Ajustes. "+d:
+    st==429?"Limite de uso atingido. Espere um pouco ou confira seu plano no serviço. "+d:
+    st>=500?"O serviço está sobrecarregado agora. Tente de novo em alguns instantes. "+d:`Erro ${st} do serviço. `+d);
+}
+function finish(){keepText();if(talk())feed(true);drop();render();if(pend.length)set("speak");else after()}
+function after(){voice?listen():set("idle",info)}
+
+/* Fala: a primeira frase sai assim que fica pronta; o resto vai em blocos maiores. */
+let pend=[],seq=0,player=null,noNatural=false,note="";
+function feed(end){
+  for(;;){
+    const rest=cur.text.slice(cur.said);if(!rest.trim())return;
+    let seg=end?rest:"";
+    if(!end||!cur.segs){const m=rest.match(cur.segs?/^[\s\S]{140,}?[.!?…\n](?=\s)/:/^[\s\S]{20,}?[.!?…\n](?=\s)/);if(m)seg=m[0]}
+    if(!seg||!end&&(seg.split("```").length%2==0))return;
+    if(seg.split("```").length%2==0)seg=rest;
+    cur.said+=seg.length;cur.segs++;say(plain(seg));
+  }
+}
+const STYLE="Cientista idoso, brilhante e rabugento: voz rouca e áspera, impaciente e sarcástica, fala rápida, em português do Brasil";
+function say(text){
+  if(!text.trim())return;
+  const it={id:"t"+(++seq)+"-"+Date.now(),text};pend.push(it);
+  if(S.voice.startsWith("g:")&&N.hasKey("gemini")&&!noNatural){
+    it.wait=setTimeout(()=>device(it,"demorou"),12000);
+    N.request(it.id,"gemini","https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",JSON.stringify({"x-goog-api-key":"{{KEY}}"}),
+      JSON.stringify({contents:[{role:"user",parts:[{text,speech_metadata:{style:STYLE}}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{voice:S.voice.slice(2)}}}}),false);
+  }else it.dev=true;
+  set("speak",note||undefined);pump();
+}
+function device(it,why){if(!pend.includes(it)||it.dev||it.src)return;clearTimeout(it.wait);N.cancel(it.id);it.dev=true;note=`Voz rouca indisponível (${why}). Usando a voz do celular.`;if(mode=="speak")set("speak",note);pump()}
+function onVoice(r){
+  const it=pend.find(x=>x.id==r.id);if(!it||it.dev)return;clearTimeout(it.wait);
+  const j=json(r.body),d=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.inlineData?.data).find(Boolean);
+  if(r.status!=200||!d){if([400,403,404].includes(r.status))noNatural=true;return device(it,r.status==429?"limite de uso":"erro "+r.status+(j.error?.message?": "+j.error.message.slice(0,90):""))}
+  note="";it.src=wav(d);pump();
+}
+function wav(b64){
+  const raw=atob(b64),b=new Uint8Array(raw.length);for(let i=0;i<b.length;i++)b[i]=raw.charCodeAt(i);
+  const parts=[b];
+  if(raw.slice(0,4)!="RIFF"){const v=new DataView(new ArrayBuffer(44)),w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+    w(0,"RIFF");v.setUint32(4,36+b.length,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,24000,true);v.setUint32(28,48000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,b.length,true);parts.unshift(v.buffer)}
+  return URL.createObjectURL(new Blob(parts,{type:"audio/wav"}));
+}
+function pump(){
+  const it=pend[0];if(!it){if(!cur)after();return}
+  if(it.on)return;
+  if(it.dev){it.on=true;N.say(it.id,it.text,+S.pitch,+S.rate,S.voice.startsWith("g:")?"":S.voice)}
+  else if(it.src){it.on=true;const a=player=new Audio(it.src),bad=()=>{if(pend[0]!==it||it.dev)return;it.on=false;it.dev=true;pump()};
+    a.playbackRate=+S.rate;a.onended=()=>spoke(it.id);a.onerror=bad;a.play().catch(bad)}
+}
+function spoke(id){if(pend[0]?.id!=id)return;const it=pend.shift();if(it.src)URL.revokeObjectURL(it.src);pump()}
+function hush(){
+  pend.forEach(x=>{clearTimeout(x.wait);if(!x.dev&&!x.src)N.cancel(x.id);if(x.src)URL.revokeObjectURL(x.src)});pend=[];
+  if(player){player.onended=player.onerror=null;player.pause();player=null}
+  if(N){N.stopSpeak();N.stopListen()}
+}
 function listen(){set("listen");level=0;N.listen()}
 function onNative(e,d){
+  if(e=="chunk")return onChunk(JSON.parse(d));
   if(e=="http")return onHttp(JSON.parse(d));
-  if(e=="paused"){voice=false;if(mode!="think")set("idle");return}
-  if(e=="ttsDone"){if(mode=="speak")voice?listen():set("idle");return}
-  if(e=="ttsError"){if(mode!="speak")return;voice=false;return set("idle","Seu celular não tem voz em português. Instale nas configurações de conversão de texto em voz.")}
+  if(e=="paused"){voice=false;hush();set(cur?"think":"idle");return}
+  if(e=="ttsDone")return spoke(d);
+  if(e=="ttsError"){if(!pend.length)return;hush();voice=false;return set(cur?"think":"idle","Seu celular não tem voz em português. Instale nas configurações de conversão de texto em voz.")}
   if(mode!="listen")return;
   if(e=="sttLevel")level=Math.max(0,Math.min(1,(+d+2)/12));
   if(e=="sttPartial"&&d)$("state").textContent=d;
@@ -182,25 +260,28 @@ function onNative(e,d){
 }
 function onBack(){if(!$("cfg").hidden){closeCfg();return true}return false}
 
-$("mic").onclick=()=>{if(!N)return;if(voice||mode=="speak"){voice=false;hush();if(mode!="think")set("idle");else set("think")}else if(mode!="think"){voice=true;listen()}};
-$("send").onclick=()=>{if(mode=="think"){clearTimeout(timer);req=null;voice=false;set("idle");render();return}const t=$("txt").value;if(!t.trim()||mode=="think")return;voice=false;$("txt").value="";grow();send(t)};
+$("mic").onclick=()=>{if(!N)return;if(voice||mode=="speak")cancel();else if(!cur){voice=true;listen()}};
+$("send").onclick=()=>{if(cur)return cancel();const t=$("txt").value;if(!t.trim())return;voice=false;$("txt").value="";grow();send(t)};
 function grow(){const t=$("txt");t.style.height="48px";t.style.height=Math.min(130,t.scrollHeight+2)+"px"}
 $("txt").oninput=grow;
 let arm=0;$("new").onclick=()=>{if(!H.length)return;const b=$("new");
   if(Date.now()-arm>3000){arm=Date.now();b.textContent="Apagar esta?";setTimeout(()=>b.textContent="Nova conversa",3000);return}
-  arm=0;clearTimeout(timer);b.textContent="Nova conversa";voice=false;req=null;error=null;hush();H=[];save("chat",H);render();set("idle")};
+  arm=0;b.textContent="Nova conversa";drop();voice=false;error=null;info="";hush();H=[];save("chat",H);render();set("idle")};
 
-function voices(){const l=N?JSON.parse(N.voices()):[];if(S.voice&&!l.includes(S.voice))l.push(S.voice);$("voice").innerHTML="";["",...l].forEach((v,i)=>$("voice").append(new Option(v?"Voz "+i:"Padrão do celular",v)));$("voice").value=S.voice}
-function fields(){$("urlL").hidden=S.provider!="openai";$("model").value=S.models[S.provider];$("key").value="";
+function voices(){const l=N?JSON.parse(N.voices()):[];if(S.voice&&!S.voice.startsWith("g:")&&!l.includes(S.voice))l.push(S.voice);$("voice").innerHTML="";[["g:Algenib","Cientista rouco (Gemini)"],["g:Gacrux","Cientista maduro (Gemini)"],["g:Fenrir","Cientista agitado (Gemini)"]].forEach(v=>$("voice").append(new Option(v[1],v[0])));["",...l].forEach((v,i)=>$("voice").append(new Option(v?"Celular, voz "+i:"Celular, voz padrão",v)));$("voice").value=S.voice;dev();$("vmsg").textContent=""}
+function fields(){$("urlL").hidden=S.provider!="openai";$("model").value=S.models[S.provider];$("key").value="";$("speedL").hidden=S.provider!="gemini";$("speed").value=[FAST,SMART].includes(S.models.gemini)?S.models.gemini:"";
   const has=N&&N.hasKey(S.provider);$("key").placeholder=has?"Chave salva. Cole outra para trocar":"Cole sua chave aqui";
   $("keyS").textContent="A chave fica guardada só neste celular e vai apenas para o serviço escolhido."}
-$("open").onclick=()=>{voice=false;hush();if(mode!="think")set("idle");["provider","url","cname","sass","about","persona","pitch","rate"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;voices();fields();$("cfg").hidden=false;$("cfg").scrollTop=0};
+$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;voices();fields();$("cfg").hidden=false;$("cfg").scrollTop=0};
 function keep(){S.models={...S.models,[S.provider]:$("model").value.trim()};if($("key").value.trim()&&N)N.saveKey(S.provider,$("key").value)}
 $("provider").onchange=()=>{keep();S.provider=$("provider").value;fields()};
-function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice"].forEach(k=>S[k]=$(k).value);S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;save("cfg",S);hush();$("cfg").hidden=true;error=null;render()}
+function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice"].forEach(k=>S[k]=$(k).value);S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;save("cfg",S);hush();noNatural=false;note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
 $("close").onclick=closeCfg;
 $("reset").onclick=()=>$("persona").value=PERSONA;
-$("test").onclick=()=>N&&N.speak("Parabéns, você descobriu o botão de testar voz. A ciência nunca mais será a mesma.",+$("pitch").value,+$("rate").value,$("voice").value);
+$("test").onclick=()=>{if(!N)return;hush();noNatural=false;note="";["voice","pitch","rate"].forEach(k=>S[k]=$(k).value);if($("key").value.trim())keep();$("vmsg").textContent=S.voice.startsWith("g:")&&!N.hasKey("gemini")?"A voz rouca precisa de uma chave do Gemini.":"Preparando a voz";say("Parabéns, você descobriu o botão de testar voz. A ciência nunca mais será a mesma.")};
+$("voice").onchange=dev;
+$("speed").onchange=()=>{$("model").value=$("speed").value||$("model").value};
+function dev(){$("devV").hidden=$("voice").value.startsWith("g:")}
 $("grump").onclick=()=>{$("pitch").value=.65;$("rate").value=1.3;$("test").onclick()};
 
 const c=$("scope"),g=c.getContext("2d"),calm=matchMedia("(prefers-reduced-motion:reduce)").matches;let amp=0;

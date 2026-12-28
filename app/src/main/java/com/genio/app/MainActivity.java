@@ -16,8 +16,10 @@ import android.speech.tts.Voice;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -26,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -38,7 +41,7 @@ public class MainActivity extends Activity {
     private SpeechRecognizer recognizer;
     private SharedPreferences keys;
     private SharedPreferences data;
-    private volatile String lastUtterance = "";
+    private final ConcurrentHashMap<String, HttpURLConnection> running = new ConcurrentHashMap<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -50,6 +53,7 @@ public class MainActivity extends Activity {
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setTextZoom(100);
+        web.getSettings().setMediaPlaybackRequiresUserGesture(false);
         web.setWebViewClient(new WebViewClient());
         web.addJavascriptInterface(new Bridge(), "Native");
         setContentView(web);
@@ -58,8 +62,8 @@ public class MainActivity extends Activity {
         tts = new TextToSpeech(this, status -> ttsReady = status == TextToSpeech.SUCCESS);
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
-            @Override public void onDone(String id) { if (id.equals(lastUtterance)) emit("ttsDone", ""); }
-            @Override public void onError(String id) { if (id.equals(lastUtterance)) emit("ttsDone", ""); }
+            @Override public void onDone(String id) { emit("ttsDone", id); }
+            @Override public void onError(String id) { emit("ttsDone", id); }
         });
     }
 
@@ -198,11 +202,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void stopSpeak() {
-            lastUtterance = "";
             tts.stop();
         }
 
-        @JavascriptInterface public void speak(String text, float pitch, float rate, String voice) {
+        /** Poe uma frase na fila de voz do celular; avisa "ttsDone" com o mesmo id no fim. */
+        @JavascriptInterface public void say(String id, String text, float pitch, float rate, String voice) {
             if (!ttsReady || tts.setLanguage(new Locale("pt", "BR")) < 0) {
                 emit("ttsError", "");
                 return;
@@ -210,63 +214,72 @@ public class MainActivity extends Activity {
             for (Voice v : ptVoices()) if (v.getName().equals(voice)) tts.setVoice(v);
             tts.setPitch(pitch);
             tts.setSpeechRate(rate);
-            ArrayList<String> parts = new ArrayList<>();
-            StringBuilder cur = new StringBuilder();
-            for (String s : text.split("(?<=[.!?\\n])\\s+")) {
-                while (s.length() > 3000) { parts.add(s.substring(0, 3000)); s = s.substring(3000); }
-                if (cur.length() + s.length() > 500 && cur.length() > 0) { parts.add(cur.toString()); cur.setLength(0); }
-                cur.append(s).append(' ');
-            }
-            if (cur.length() > 0) parts.add(cur.toString());
-            String base = "u" + System.nanoTime() + "-";
-            lastUtterance = base + (parts.size() - 1);
-            for (int i = 0; i < parts.size(); i++) {
-                int mode = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                if (tts.speak(parts.get(i), mode, null, base + i) != TextToSpeech.SUCCESS) {
-                    emit("ttsError", "");
-                    return;
-                }
-            }
+            String t = text.length() > 3500 ? text.substring(0, 3500) : text;
+            if (tts.speak(t, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) emit("ttsError", "");
         }
 
-        /** Envia o POST; "{{KEY}}" nos cabecalhos vira a chave guardada, que nunca passa pela tela. */
-        @JavascriptInterface public void post(String id, String provider, String url, String headers, String body) {
+        @JavascriptInterface public void cancel(String id) {
+            HttpURLConnection c = running.remove(id);
+            if (c != null) new Thread(c::disconnect).start();
+        }
+
+        /**
+         * Envia o POST; "{{KEY}}" nos cabecalhos vira a chave guardada, que nunca passa pela tela.
+         * Com stream, cada linha "data:" vira um evento "chunk" assim que chega.
+         */
+        @JavascriptInterface public void request(String id, String provider, String url, String headers, String body, boolean stream) {
             new Thread(() -> {
-                JSONObject out = new JSONObject();
+                int status = 0;
+                String result;
                 try {
-                    out.put("id", id);
-                    HttpURLConnection c = null;
-                    try {
-                        if (!url.startsWith("https://")) throw new java.io.IOException("Use um endereço https://");
-                        c = (HttpURLConnection) new URL(url).openConnection();
-                        c.setInstanceFollowRedirects(false);
-                        c.setConnectTimeout(20000);
-                        c.setReadTimeout(90000);
-                        c.setRequestMethod("POST");
-                        c.setDoOutput(true);
-                        c.setRequestProperty("Content-Type", "application/json");
-                        JSONObject h = new JSONObject(headers);
-                        for (Iterator<String> it = h.keys(); it.hasNext(); ) {
-                            String k = it.next();
-                            c.setRequestProperty(k, h.getString(k).replace("{{KEY}}", keys.getString(provider, "")));
-                        }
-                        try (OutputStream o = c.getOutputStream()) {
-                            o.write(body.getBytes(StandardCharsets.UTF_8));
-                        }
-                        int code = c.getResponseCode();
-                        out.put("status", code);
-                        out.put("body", read(code < 400 ? c.getInputStream() : c.getErrorStream()));
-                    } catch (Exception e) {
-                        out.put("status", 0);
-                        out.put("body", String.valueOf(e.getMessage()));
-                    } finally {
-                        if (c != null) c.disconnect();
+                    if (!url.startsWith("https://")) throw new java.io.IOException("Use um endereço https://");
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    running.put(id, c);
+                    c.setInstanceFollowRedirects(false);
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(60000);
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    JSONObject h = new JSONObject(headers);
+                    for (Iterator<String> it = h.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        c.setRequestProperty(k, h.getString(k).replace("{{KEY}}", keys.getString(provider, "")));
                     }
-                } catch (org.json.JSONException e) {
-                    return;
+                    try (OutputStream o = c.getOutputStream()) {
+                        o.write(body.getBytes(StandardCharsets.UTF_8));
+                    }
+                    int code = c.getResponseCode();
+                    if (code >= 400) result = read(c.getErrorStream());
+                    else if (stream) result = readEvents(id, c.getInputStream());
+                    else result = read(c.getInputStream());
+                    status = code;
+                } catch (Exception e) {
+                    result = String.valueOf(e.getMessage());
                 }
-                emit("http", out.toString());
+                running.remove(id);
+                send("http", id, status, result);
             }).start();
+        }
+
+        private String readEvents(String id, InputStream in) throws java.io.IOException {
+            StringBuilder other = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith("data:")) send("chunk", id, 200, line.substring(5).trim());
+                    else if (!line.startsWith("event:") && !line.startsWith(":")) other.append(line).append('\n');
+                }
+            }
+            return other.toString();
+        }
+
+        private void send(String event, String id, int status, String body) {
+            try {
+                emit(event, new JSONObject().put("id", id).put("status", status).put("body", body).toString());
+            } catch (org.json.JSONException e) {
+                // Nao ocorre com textos e numeros inteiros.
+            }
         }
     }
 }
