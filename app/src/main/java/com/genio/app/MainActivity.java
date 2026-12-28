@@ -6,6 +6,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -46,6 +51,7 @@ public class MainActivity extends Activity {
     private boolean wantsService;
     private boolean serviceOn;
     private String aiName = "";
+    private Watcher watcher;
     private WebView web;
     private TextToSpeech tts;
     private boolean ttsReady;
@@ -114,6 +120,62 @@ public class MainActivity extends Activity {
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Escuta so o volume do microfone enquanto a IA fala; nada e gravado nem enviado. */
+    private class Watcher extends Thread {
+        volatile boolean on = true;
+        volatile float margin;
+
+        Watcher(float margin) { this.margin = margin; }
+
+        @Override
+        public void run() {
+            AudioRecord rec = null;
+            AcousticEchoCanceler aec = null;
+            NoiseSuppressor ns = null;
+            boolean spoke = false;
+            try {
+                int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 6400));
+                if (rec.getState() != AudioRecord.STATE_INITIALIZED) return;
+                if (AcousticEchoCanceler.isAvailable()) aec = AcousticEchoCanceler.create(rec.getAudioSessionId());
+                if (aec != null) aec.setEnabled(true);
+                if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(rec.getAudioSessionId());
+                if (ns != null) ns.setEnabled(true);
+                rec.startRecording();
+                VoiceGate gate = new VoiceGate();
+                short[] frame = new short[320];
+                while (on) {
+                    int n = rec.read(frame, 0, frame.length);
+                    if (n <= 0) return;
+                    if (gate.feed(frame, n, margin)) {
+                        spoke = on;
+                        return;
+                    }
+                }
+            } catch (RuntimeException e) {
+                // Sem acesso ao microfone agora: a fala segue sem interrupcao.
+            } finally {
+                if (aec != null) aec.release();
+                if (ns != null) ns.release();
+                if (rec != null) rec.release();
+                if (spoke) emit("barge", "");
+            }
+        }
+    }
+
+    private void stopWatcher() {
+        Watcher w = watcher;
+        watcher = null;
+        if (w == null) return;
+        w.on = false;
+        try {
+            w.join(300);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void stopVoiceService() {
         wantsService = false;
         if (serviceOn) stopService(new Intent(this, VoiceService.class));
@@ -147,6 +209,7 @@ public class MainActivity extends Activity {
             return;
         }
         stopListening();
+        stopWatcher();
         recognizer = SpeechRecognizer.createSpeechRecognizer(this);
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle b) { emit("sttReady", ""); }
@@ -197,6 +260,7 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         if (serviceOn) return;
+        stopWatcher();
         stopListening();
         if (tts != null) tts.stop();
         emit("paused", "");
@@ -206,6 +270,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (current == this) current = null;
         stopVoiceService();
+        stopWatcher();
         stopListening();
         if (tts != null) tts.shutdown();
         WebView w = web;
@@ -234,6 +299,19 @@ public class MainActivity extends Activity {
                 aiName = name;
                 if (on && background) wantsService = true;
                 else stopVoiceService();
+            });
+        }
+
+        @JavascriptInterface public void watch(boolean on, float margin) {
+            runOnUiThread(() -> {
+                if (!on) {
+                    stopWatcher();
+                } else if (watcher != null && watcher.isAlive()) {
+                    watcher.margin = margin;
+                } else if (granted(Manifest.permission.RECORD_AUDIO)) {
+                    watcher = new Watcher(margin);
+                    watcher.start();
+                }
             });
         }
 

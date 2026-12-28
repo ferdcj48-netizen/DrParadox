@@ -107,6 +107,8 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <label>Tom<input id="pitch" type="range" min="0.5" max="1.5" step="0.05"></label></div>
 <label>Velocidade<input id="rate" type="range" min="0.6" max="1.8" step="0.05"></label>
 <label class="chk"><input id="always" type="checkbox">Falar também as respostas digitadas</label>
+<label>Interromper quando eu falar<select id="barge"><option value="6">Muito sensível</option><option value="9">Normal</option><option value="14">Só com voz alta</option><option value="">Desligado</option></select></label>
+<small>Se ele parar sozinho, use "Só com voz alta" ou fones de ouvido. Tocar no astro também interrompe.</small>
 <label class="chk"><input id="bg" type="checkbox">Continuar a conversa por voz fora do app</label>
 <small>Enquanto a conversa por voz estiver ligada, o microfone segue ativo e uma notificação mostra isso. Ela encerra após 3 minutos sem fala.</small>
 <button class="txtb" id="test">Testar voz</button><small id="vmsg" role="status"></small>
@@ -129,7 +131,7 @@ const RULES=`Regras fixas:
 - Isto pode ser lido em voz alta: responda curto (2 a 5 frases) e em texto corrido, a menos que a pessoa peça detalhes, código ou lista.
 - Se a pessoa estiver sofrendo de verdade, em perigo ou falando de saúde ou segurança, largue o sarcasmo e ajude com seriedade.
 - Você é uma IA. Se perguntarem a sério, confirme.`;
-const DEF={provider:"gemini",models:{gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"g:Algenib",always:false,bg:true};
+const DEF={provider:"gemini",models:{gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"g:Algenib",always:false,bg:true,barge:"9"};
 const N=window.Native;
 const load=(k,d)=>{try{return JSON.parse(N?N.load(k):localStorage.getItem(k))||d}catch(e){return d}};
 const save=(k,v)=>{try{const j=JSON.stringify(v);N?N.store(k,j):localStorage.setItem(k,j)}catch(e){}};
@@ -231,7 +233,7 @@ function onErr(id,st,d){
     st==429?"Limite de uso atingido. Espere um pouco ou confira seu plano no serviço. "+d:
     st>=500?"O serviço está sobrecarregado agora. Tente de novo em alguns instantes. "+d:`Erro ${st} do serviço. `+d);
 }
-function finish(){keepText();if(talk())feed(true);drop();render();if(pend.length)set("speak");else after()}
+function finish(){keepText();if(talk())feed(true);drop();render();if(held)return;if(pend.length)set("speak");else after()}
 function after(){heard=Date.now();voice?listen():set("idle",info)}
 
 /* Fala: a primeira frase sai assim que fica pronta; o resto vai em blocos maiores. */
@@ -255,7 +257,7 @@ function say(text){
     N.request(it.id,"gemini","https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",JSON.stringify({"x-goog-api-key":"{{KEY}}"}),
       JSON.stringify({contents:[{role:"user",parts:[{text,speech_metadata:{style:STYLE}}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{voice:S.voice.slice(2)}}}}),false);
   }else it.dev=true;
-  set("speak",note||undefined);pump();
+  if(!held)set("speak",note||undefined);pump();
 }
 function device(it,why){if(!pend.includes(it)||it.dev||it.src)return;clearTimeout(it.wait);N.cancel(it.id);it.dev=true;note=`Voz rouca indisponível (${why}). Usando a voz do celular.`;if(mode=="speak")set("speak",note);pump()}
 function onVoice(r){
@@ -271,42 +273,63 @@ function wav(b64){
     w(0,"RIFF");v.setUint32(4,36+b.length,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,24000,true);v.setUint32(28,48000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,b.length,true);parts.unshift(v.buffer)}
   return URL.createObjectURL(new Blob(parts,{type:"audio/wav"}));
 }
+/* Interrupcao: ao detectar voz, pausa e escuta. Sem palavras de verdade, retoma de onde parou. */
+let held=false,heldT=0,bump=0;
+function watch(){if(voice&&S.barge)N.watch(true,+S.barge+bump)}
+function barge(){
+  if(!voice||held||mode!="speak")return;
+  held=true;if(player)player.pause();N.stopSpeak();N.watch(false,0);
+  set("listen","Pode falar");level=0;N.listen();heldT=setTimeout(resume,5000);
+}
+function yieldTo(){if(!held)return;clearTimeout(heldT);if(cur){keepText();drop();render()}hush(true);set("listen")}
+function resume(){
+  if(!held)return;clearTimeout(heldT);held=false;bump=Math.min(12,bump+4);N.stopListen();
+  const it=pend[0];if(!it&&!cur)return after();
+  set("speak");
+  if(it&&it.on&&it.src&&!it.dev&&player){player.play().catch(()=>spoke(it.id));watch()}
+  else{if(it&&it.on){it.on=false;it.id="t"+(++seq)+"-r"}pump()}
+}
 function pump(){
+  if(held)return;
   const it=pend[0];if(!it){if(!cur)after();return}
   if(it.on)return;
+  if(it.dev||it.src)watch();
   if(it.dev){it.on=true;N.say(it.id,it.text,+S.pitch,+S.rate,S.voice.startsWith("g:")?"":S.voice)}
   else if(it.src){it.on=true;const a=player=new Audio(it.src),bad=()=>{if(pend[0]!==it||it.dev)return;it.on=false;it.dev=true;pump()};
     a.playbackRate=+S.rate;a.onended=()=>spoke(it.id);a.onerror=bad;a.play().catch(bad)}
 }
 function spoke(id){if(pend[0]?.id!=id)return;const it=pend.shift();if(it.src)URL.revokeObjectURL(it.src);pump()}
-function hush(){
+function hush(mic){
+  held=false;clearTimeout(heldT);if(N)N.watch(false,0);
   pend.forEach(x=>{clearTimeout(x.wait);if(!x.dev&&!x.src)N.cancel(x.id);if(x.src)URL.revokeObjectURL(x.src)});pend=[];
   if(player){player.onended=player.onerror=null;player.pause();player=null}
-  if(N){N.stopSpeak();N.stopListen()}
+  if(N){N.stopSpeak();if(!mic)N.stopListen()}
 }
-function listen(){set("listen");level=0;N.listen()}
+function listen(){N.watch(false,0);set("listen");level=0;N.listen()}
 function onNative(e,d){
   if(e=="chunk")return onChunk(JSON.parse(d));
   if(e=="http")return onHttp(JSON.parse(d));
   if(e=="paused"){voice=false;hush();set(cur?"think":"idle");return}
   if(e=="stopVoice")return cancel();
+  if(e=="barge")return barge();
   if(e=="ttsDone")return spoke(d);
   if(e=="ttsError"){if(!pend.length)return;hush();voice=false;return set(cur?"think":"idle","Seu celular não tem voz em português. Instale nas configurações de conversão de texto em voz.")}
   if(mode!="listen")return;
   if(e=="sttLevel")level=Math.max(0,Math.min(1,(+d+2)/12));
-  if(e=="sttPartial"&&d)$("state").textContent=d;
+  if(e=="sttPartial"&&d.trim()){yieldTo();heard=Date.now();$("state").textContent=d}
   if(e=="sttReady")tries=0;
-  if(e=="sttFinal"){if(d.trim()){heard=Date.now();send(d)}else silence()}
+  if(e=="sttFinal"){if(d.trim()){yieldTo();heard=Date.now();send(d)}else silence()}
+  if(e=="sttError"&&held)return resume();
   if(e=="sttError"){
     if(d=="6"||d=="7")return silence();
     if(["5","8","10","11"].includes(d)&&tries++<4){setTimeout(()=>{if(voice&&mode=="listen")N.listen()},700);return}
     voice=false;set("idle",{denied:"Sem permissão para o microfone. Libere nas configurações do Android.",unavailable:"Este celular não tem reconhecimento de voz. Instale o app Google.",2:"Sem internet para reconhecer a voz.",1:"Sem internet para reconhecer a voz."}[d]||"O reconhecimento de voz falhou. Toque no microfone para tentar de novo.")}
 }
-function silence(){if(Date.now()-heard<180000)return listen();voice=false;set("idle","Encerrei após 3 minutos sem ouvir nada. Toque no microfone para voltar.")}
+function silence(){if(held)return resume();if(Date.now()-heard<180000)return listen();voice=false;set("idle","Encerrei após 3 minutos sem ouvir nada. Toque no microfone para voltar.")}
 function onBack(){if(!$("cfg").hidden){closeCfg();return true}if(!$("chats").hidden||!$("prof").hidden){pages();return true}return false}
 
 $("mic").onclick=()=>{if(!N)return;if(voice||mode=="speak")cancel();else if(!cur){voice=true;listen()}};
-$("stage").onclick=()=>$("mic").onclick();
+$("stage").onclick=()=>{if(voice&&mode=="speak"){held=true;yieldTo();listen()}else $("mic").onclick()};
 $("send").onclick=()=>{if(cur)return cancel();const t=$("txt").value;if(!t.trim())return;voice=false;$("txt").value="";grow();send(t)};
 function grow(){const t=$("txt");t.style.height="46px";t.style.height=Math.min(130,t.scrollHeight+2)+"px"}
 $("txt").oninput=grow;
@@ -335,10 +358,10 @@ function voices(){const l=N?JSON.parse(N.voices()):[];if(S.voice&&!S.voice.start
 function fields(){$("urlL").hidden=S.provider!="openai";$("model").value=S.models[S.provider];$("key").value="";$("speedL").hidden=S.provider!="gemini";$("speed").value=[FAST,SMART].includes(S.models.gemini)?S.models.gemini:"";
   const has=N&&N.hasKey(S.provider);$("key").placeholder=has?"Chave salva. Cole outra para trocar":"Cole sua chave aqui";
   $("keyS").textContent="A chave fica guardada só neste celular e vai apenas para o serviço escolhido."}
-$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;$("bg").checked=S.bg;voices();fields();pages("cfg");$("cfg").scrollTop=0};
+$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate","barge"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;$("bg").checked=S.bg;voices();fields();pages("cfg");$("cfg").scrollTop=0};
 function keep(){S.models={...S.models,[S.provider]:$("model").value.trim()};if($("key").value.trim()&&N)N.saveKey(S.provider,$("key").value)}
 $("provider").onchange=()=>{keep();S.provider=$("provider").value;fields()};
-function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice"].forEach(k=>S[k]=$(k).value);S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;S.bg=$("bg").checked;save("cfg",S);hush();noNatural=false;note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
+function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice","barge"].forEach(k=>S[k]=$(k).value);bump=0;S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;S.bg=$("bg").checked;save("cfg",S);hush();noNatural=false;note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
 $("close").onclick=closeCfg;
 $("reset").onclick=()=>$("persona").value=PERSONA;
 $("test").onclick=()=>{if(!N)return;hush();noNatural=false;note="";["voice","pitch","rate"].forEach(k=>S[k]=$(k).value);if($("key").value.trim())keep();$("vmsg").textContent=S.voice.startsWith("g:")&&!N.hasKey("gemini")?"A voz rouca precisa de uma chave do Gemini.":"Preparando a voz";say("Parabéns, você descobriu o botão de testar voz. A ciência nunca mais será a mesma.")};
