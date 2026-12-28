@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -14,6 +16,8 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.BufferedReader;
@@ -35,6 +39,13 @@ import org.json.JSONObject;
 /** Casca Android: a tela fica em assets/index.html; aqui ficam microfone, voz, rede e chaves. */
 public class MainActivity extends Activity {
     private static final int REQ_MIC = 1;
+    private static final int REQ_FILE = 2;
+    private static final String NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
+    static volatile MainActivity current;
+    private ValueCallback<Uri[]> fileCallback;
+    private boolean wantsService;
+    private boolean serviceOn;
+    private String aiName = "";
     private WebView web;
     private TextToSpeech tts;
     private boolean ttsReady;
@@ -46,15 +57,31 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        current = this;
         keys = getSharedPreferences("keys", Context.MODE_PRIVATE);
         data = getSharedPreferences("data", Context.MODE_PRIVATE);
         web = new WebView(this);
-        web.setBackgroundColor(0xFF101B26);
+        web.setBackgroundColor(0xFF07070F);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setTextZoom(100);
         web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         web.setWebViewClient(new WebViewClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = cb;
+                try {
+                    startActivityForResult(p.createIntent(), REQ_FILE);
+                } catch (RuntimeException e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+        });
         web.addJavascriptInterface(new Bridge(), "Native");
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
@@ -67,7 +94,15 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void emit(String event, String data) {
+    @Override
+    protected void onActivityResult(int req, int result, Intent d) {
+        super.onActivityResult(req, result, d);
+        if (req != REQ_FILE || fileCallback == null) return;
+        fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, d));
+        fileCallback = null;
+    }
+
+    void emit(String event, String data) {
         runOnUiThread(() -> {
             if (web != null) {
                 web.evaluateJavascript("onNative(" + JSONObject.quote(event) + "," + JSONObject.quote(data) + ")", null);
@@ -75,10 +110,37 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void stopVoiceService() {
+        wantsService = false;
+        if (serviceOn) stopService(new Intent(this, VoiceService.class));
+        serviceOn = false;
+    }
+
     private void startListening() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+        boolean mic = granted(Manifest.permission.RECORD_AUDIO);
+        boolean askNotice = Build.VERSION.SDK_INT >= 33 && wantsService
+                && !granted(NOTIFICATIONS) && !data.getBoolean("askedNotice", false);
+        if (!mic || askNotice) {
+            ArrayList<String> ask = new ArrayList<>();
+            if (!mic) ask.add(Manifest.permission.RECORD_AUDIO);
+            if (askNotice) {
+                ask.add(NOTIFICATIONS);
+                data.edit().putBoolean("askedNotice", true).apply();
+            }
+            requestPermissions(ask.toArray(new String[0]), REQ_MIC);
             return;
+        }
+        // O servico precisa comecar com o app na tela; depois disso o microfone segue fora dele.
+        if (wantsService && !serviceOn) {
+            try {
+                serviceOn = startService(new Intent(this, VoiceService.class).putExtra("name", aiName)) != null;
+            } catch (RuntimeException e) {
+                serviceOn = false;
+            }
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             emit("sttError", "unavailable");
@@ -120,7 +182,7 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
         if (req != REQ_MIC) return;
-        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) startListening();
+        if (granted(Manifest.permission.RECORD_AUDIO)) startListening();
         else emit("sttError", "denied");
     }
 
@@ -134,6 +196,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        if (serviceOn) return;
         stopListening();
         if (tts != null) tts.stop();
         emit("paused", "");
@@ -141,6 +204,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (current == this) current = null;
+        stopVoiceService();
         stopListening();
         if (tts != null) tts.shutdown();
         WebView w = web;
@@ -162,6 +227,19 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface public void listen() { runOnUiThread(() -> startListening()); }
+
+        /** Liga ou desliga a conversa por voz; com background, ela continua fora do app. */
+        @JavascriptInterface public void voice(boolean on, boolean background, String name) {
+            runOnUiThread(() -> {
+                aiName = name;
+                if (on && background) wantsService = true;
+                else stopVoiceService();
+            });
+        }
+
+        @JavascriptInterface public void status(String text) {
+            runOnUiThread(() -> { if (serviceOn) VoiceService.update(text); });
+        }
 
         @JavascriptInterface public void stopListen() { runOnUiThread(() -> stopListening()); }
 
