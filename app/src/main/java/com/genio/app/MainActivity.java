@@ -241,7 +241,7 @@ public class MainActivity extends Activity {
                         c = (HttpURLConnection) new URL(url).openConnection();
                         c.setInstanceFollowRedirects(false);
                         c.setConnectTimeout(20000);
-                        c.setReadTimeout(120000);
+                        c.setReadTimeout(90000);
                         c.setRequestMethod("POST");
                         c.setDoOutput(true);
                         c.setRequestProperty("Content-Type", "application/json");
