@@ -1,0 +1,24 @@
+name: Gerar APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      # Mantem a mesma assinatura entre versoes sem publicar a chave.
+      - uses: actions/cache@v4
+        with: { path: app/genio.keystore, key: assinatura-v1 }
+      - run: |
+          test -f app/genio.keystore || keytool -genkeypair -keystore app/genio.keystore -storetype PKCS12 -storepass android -keypass android -alias genio -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Genio"
+      - run: gradle assembleDebug --no-daemon
+      - run: |
+          cp app/build/outputs/apk/debug/app-debug.apk DrParadoxo.apk
+          gh release create "v${{ github.run_number }}" DrParadoxo.apk --target "$GITHUB_SHA" --title "Dr. Paradoxo v${{ github.run_number }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
