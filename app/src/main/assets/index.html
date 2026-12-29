@@ -42,7 +42,18 @@ header,#stage,#log,#state,#bar{position:relative}
 #txt{display:block;width:100%;background:none;border:0;outline:0;padding:10px 12px;resize:none;height:46px;max-height:130px}
 #txt::placeholder,textarea::placeholder{color:var(--dim)}
 #bar:focus-within{border-color:var(--sig)}
-#bar div{display:flex;justify-content:space-between}
+#bar .btns{display:flex;gap:8px}
+#bar .btns .go{margin-left:auto}
+#menu{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:6px 4px 10px}
+#menu button{display:flex;align-items:center;gap:10px;background:#26235a;border-radius:16px}
+#atts{display:flex;flex-wrap:wrap;gap:8px;padding:6px 4px}
+.file{display:inline-flex;align-items:center;gap:8px;max-width:100%;background:#26235a;border-radius:14px;padding:6px 10px;font-size:14px}
+.file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.file img{width:40px;height:40px;object-fit:cover;border-radius:8px}
+.file button{min-height:40px;min-width:40px;padding:0;margin:-4px -8px -4px 0;color:var(--dim)}
+.u .file{background:#15133a;margin-bottom:6px;display:flex}
+.u .file img{width:auto;height:auto;max-width:100%;max-height:220px}
+.u .file.pic{padding:0;background:none}
 .page{position:fixed;inset:0;background:var(--bg);overflow-y:auto;padding-bottom:104px;z-index:2}
 .page .top{position:sticky;top:0;background:var(--bg);z-index:1}
 .page .in{padding:4px 16px}
@@ -77,7 +88,8 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <button id="stage" aria-label="Conversar por voz"><canvas id="scope"></canvas></button>
 <main id="log"></main>
 <div id="state" role="status"></div>
-<div id="bar"><textarea id="txt" rows="1" placeholder="Pergunte algo" aria-label="Mensagem"></textarea><div>
+<div id="bar"><div id="menu" hidden><button data-k="image/*"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>Foto</button><button data-k="video/*"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 11l6-3v8l-6-3"/></svg>Vídeo</button><button data-k="audio/*"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>Áudio</button><button data-k="*/*"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>Documento</button></div><div id="atts" hidden></div><input type="file" id="file" hidden><textarea id="txt" rows="1" placeholder="Pergunte algo" aria-label="Mensagem"></textarea><div class="btns">
+<button class="round" id="plus" aria-label="Anexar arquivo" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <button class="round" id="mic" aria-label="Conversar por voz"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
 <button class="round go" id="send" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div>
 <section class="page" id="chats" hidden><div class="top"><button class="round" data-x aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><h2>Conversas</h2><i style="width:48px"></i></div><div class="in" id="items"></div><button class="round go fab" id="new" aria-label="Nova conversa"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></section>
@@ -137,12 +149,15 @@ const DEF={provider:"grok",models:{grok:"grok-4.3",gemini:"gemini-3.5-flash-lite
 const N=window.Native;
 const load=(k,d)=>{try{return JSON.parse(N?N.load(k):localStorage.getItem(k))||d}catch(e){return d}};
 const save=(k,v)=>{try{const j=JSON.stringify(v);N?N.store(k,j):localStorage.setItem(k,j)}catch(e){}};
-const SAVED=load("cfg",{});let S={...DEF,...SAVED,models:{...DEF.models,...SAVED.models}},chats=load("chats",null),mode="idle",voice=false,cur=null,info="",heard=0,tries=0,level=0,error=null;
+const SAVED=load("cfg",{});let seq=0;let S={...DEF,...SAVED,models:{...DEF.models,...SAVED.models}},chats=load("chats",null),mode="idle",voice=false,cur=null,info="",heard=0,tries=0,level=0,error=null;
 
 if(!chats){const h=load("chat",[]);chats=h.length?[{id:Date.now(),t:Date.now(),m:h}]:[]}
 let C=chats[0]||null,H=C?C.m:[],photo=load("photo","");
-function persist(){if(!C){C={id:Date.now(),m:H};chats.unshift(C)}C.m=H;C.t=Date.now();chats=[C,...chats.filter(x=>x!==C)].slice(0,60);save("chats",chats)}
-function show(c){drop();hush();voice=false;error=null;info="";C=c;H=c?c.m:[];pages();set("idle","");render()}
+function persist(){if(!C){C={id:Date.now(),m:H};chats.unshift(C)}C.m=H;C.t=Date.now();chats=[C,...chats.filter(x=>x!==C)];chats.splice(60).forEach(purge);save("chats",chats)}
+function show(c){queued=null;att.forEach(dropAtt);att=[];tray();drop();hush();voice=false;error=null;info="";C=c;H=c?c.m:[];pages();set("idle","");render()}
+let att=[],queued=null;
+function purge(c){c.m.forEach(m=>(m.f||[]).forEach(x=>{if(N&&!x.uri)N.dropFile(x.id)}))}
+function dropAtt(x){if(!N)return;if(x.up)N.cancel(x.id);else if(!x.uri)N.dropFile(x.id)}
 function pages(id){["chats","prof","cfg"].forEach(p=>$(p).hidden=p!=id)}
 const PAIRS={gemini:["gemini-3.5-flash-lite","gemini-3.6-flash"],grok:["grok-4.3","grok-4.7"]},NAMES={grok:"Grok",gemini:"Gemini",claude:"Claude",openai:"serviço"};
 if((S.v||0)<3){if(/^gemini-3\.[68]-flash$/.test(S.models.gemini))S.models={...S.models,gemini:PAIRS.gemini[0]}}
@@ -161,7 +176,7 @@ function render(){
     [IDEAS.slice(0,3),IDEAS.slice(3)].forEach(l=>{const w=document.createElement("div");w.className="row";l.forEach(q=>{const b=document.createElement("button");b.textContent=q;b.onclick=()=>send(q);w.append(b)});d.append(w)});
     L.append(d);
   }
-  H.forEach(m=>{const d=document.createElement("div");d.className=m.r;if(m.r=="u")d.textContent=m.t;else d.innerHTML=md(m.t);L.append(d)});
+  H.forEach(m=>{const d=document.createElement("div");d.className=m.r;if(m.r=="u"){(m.f||[]).forEach(x=>d.append(chip(x)));d.append(m.t)}else d.innerHTML=md(m.t);L.append(d)});
   if(cur&&cur.text){const d=document.createElement("div");d.className="a";d.id="live";d.innerHTML=md(cur.text);L.append(d)}
   const wait=!cur&&H.length&&H[H.length-1].r=="u";
   if(error||wait){const d=document.createElement("div");d.className="e";d.textContent=error||"Esta pergunta ficou sem resposta.";
@@ -173,20 +188,51 @@ function set(m,msg){mode=m;if(voice!=was){was=voice;if(voice)heard=Date.now();if
   $("mic").classList.toggle("on",voice);$("mic").setAttribute("aria-label",voice?"Encerrar conversa por voz":"Conversar por voz");const w=m=="think"||cur;$("send").innerHTML=w?STOP:ARROW;$("send").setAttribute("aria-label",w?"Cancelar resposta":"Enviar")}
 
 function system(){return [S.persona,`Seu nome é ${S.cname}.`,SASS[S.sass],S.about.trim()&&"Sobre a pessoa: "+S.about.trim(),RULES].filter(Boolean).join("\n\n")}
-function turns(){const o=[];H.slice(-24).forEach(m=>{const l=o[o.length-1];if(l&&l.r==m.r)l.t+="\n"+m.t;else o.push({...m})});while(o.length&&o[0].r=="a")o.shift();return o}
+/* So as ultimas mensagens levam o arquivo de novo; nas antigas fica o nome. */
+const RECENT=8;
+function turns(){
+  const o=[],h=H.slice(-24);
+  h.forEach((m,i)=>{
+    let f=m.f||[],t=m.t;
+    if(f.length&&i<h.length-RECENT){t=(t+"\n[Anexo anterior: "+f.map(x=>x.name).join(", ")+"]").trim();f=[]}
+    if(f.length&&!t)t="Analise o anexo.";
+    const l=o[o.length-1];if(l&&l.r==m.r){l.t+="\n"+t;l.f=l.f.concat(f)}else o.push({r:m.r,t,f});
+  });
+  while(o.length&&o[0].r=="a")o.shift();return o;
+}
+const CAN={gemini:["image","text","video","audio","pdf"],grok:["image","text"],claude:["image","text"],openai:["image","text"]};
+const fits=(p,m)=>(m?.f||[]).every(x=>CAN[p].includes(x.k));
+/* Video, audio e PDF vao para o Gemini quando o servico escolhido nao aceita. */
+function route(){if(H.slice(-RECENT).every(m=>fits(S.provider,m)))return S.provider;return N.hasKey("gemini")?"gemini":fits(S.provider,H[H.length-1])?S.provider:""}
+const P=()=>cur?cur.prov:S.provider;
+const bytes=new Map();
+function body(x){if(!bytes.has(x.id))bytes.set(x.id,N.getFile(x.id));return bytes.get(x.id)}
+function content(x){
+  const p=P(),out=[],g=p=="gemini",txt=t=>out.push(g?{text:t}:{type:p=="grok"?"input_text":"text",text:t});
+  if(!x.f||!x.f.length)return g?[{text:x.t}]:x.t;
+  x.f.forEach(a=>{
+    if(!CAN[p].includes(a.k)||a.uri&&a.exp<Date.now())return txt(`[Anexo indisponível: ${a.name}]`);
+    if(a.uri)return out.push({fileData:{mimeType:a.mime,fileUri:a.uri}});
+    const d=body(a);if(!d)return txt(`[Anexo indisponível: ${a.name}]`);
+    if(a.k=="text")return txt(`Conteúdo do arquivo "${a.name}"${a.cut?" (só o começo)":""}:\n${d}`);
+    const url="data:image/jpeg;base64,"+d;
+    out.push(g?{inlineData:{mimeType:"image/jpeg",data:d}}:p=="grok"?{type:"input_image",image_url:url}:p=="claude"?{type:"image",source:{type:"base64",media_type:"image/jpeg",data:d}}:{type:"image_url",image_url:{url}});
+  });
+  txt(x.t);return out;
+}
 function build(m){
   const t=turns();
-  if(S.provider=="gemini"){const lvl=/^gemini-3/.test(m)&&!/lite/.test(m)?(m==S.models.gemini.trim()?"low":"minimal"):"";
-    return{url:`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:streamGenerateContent?alt=sse`,h:{"x-goog-api-key":"{{KEY}}"},b:{systemInstruction:{parts:[{text:system()}]},contents:t.map(x=>({role:x.r=="u"?"user":"model",parts:[{text:x.t}]})),...(lvl?{generationConfig:{thinkingConfig:{thinkingLevel:lvl}}}:{})}}}
-  if(S.provider=="grok"){const eff=/^grok-4\.3/.test(m)?"none":/^grok-4\.[5-9]/.test(m)?"low":"";
-    return{url:"https://api.grok.com/v1/responses",h:{Authorization:"Bearer {{KEY}}"},b:{model:m,stream:true,store:false,input:[{role:"system",content:system()},...t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))],...(eff?{reasoning:{effort:eff}}:{})}}}
-  if(S.provider=="claude")return{url:"https://api.anthropic.com/v1/messages",h:{"x-api-key":"{{KEY}}","anthropic-version":"2023-06-01"},b:{model:m,max_tokens:4096,stream:true,system:system(),messages:t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))}};
-  return{url:S.url.trim().replace(/\/+$/,"")+"/chat/completions",h:{Authorization:"Bearer {{KEY}}"},b:{model:m,stream:true,messages:[{role:"system",content:system()},...t.map(x=>({role:x.r=="u"?"user":"assistant",content:x.t}))]}};
+  if(P()=="gemini"){const lvl=/^gemini-3/.test(m)&&!/lite/.test(m)?(m==S.models.gemini.trim()?"low":"minimal"):"";
+    return{url:`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:streamGenerateContent?alt=sse`,h:{"x-goog-api-key":"{{KEY}}"},b:{systemInstruction:{parts:[{text:system()}]},contents:t.map(x=>({role:x.r=="u"?"user":"model",parts:content(x)})),...(lvl?{generationConfig:{thinkingConfig:{thinkingLevel:lvl}}}:{})}}}
+  if(P()=="grok"){const eff=/^grok-4\.3/.test(m)?"none":/^grok-4\.[5-9]/.test(m)?"low":"";
+    return{url:"https://api.grok.com/v1/responses",h:{Authorization:"Bearer {{KEY}}"},b:{model:m,stream:true,store:false,input:[{role:"system",content:system()},...t.map(x=>({role:x.r=="u"?"user":"assistant",content:content(x)}))],...(eff?{reasoning:{effort:eff}}:{})}}}
+  if(P()=="claude")return{url:"https://api.anthropic.com/v1/messages",h:{"x-api-key":"{{KEY}}","anthropic-version":"2023-06-01"},b:{model:m,max_tokens:4096,stream:true,system:system(),messages:t.map(x=>({role:x.r=="u"?"user":"assistant",content:content(x)}))}};
+  return{url:S.url.trim().replace(/\/+$/,"")+"/chat/completions",h:{Authorization:"Bearer {{KEY}}"},b:{model:m,stream:true,messages:[{role:"system",content:system()},...t.map(x=>({role:x.r=="u"?"user":"assistant",content:content(x)}))]}};
 }
 function parse(j){
-  if(S.provider=="gemini")return(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
-  if(S.provider=="grok")return j.type=="response.output_text.delta"?j.delta||"":Array.isArray(j.output)?j.output.flatMap(o=>o.content||[]).map(p=>p.text||"").join(""):"";
-  if(S.provider=="claude")return j.delta?.type=="text_delta"?j.delta.text:Array.isArray(j.content)?j.content.filter(p=>p.type=="text").map(p=>p.text).join(""):"";
+  if(P()=="gemini")return(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
+  if(P()=="grok")return j.type=="response.output_text.delta"?j.delta||"":Array.isArray(j.output)?j.output.flatMap(o=>o.content||[]).map(p=>p.text||"").join(""):"";
+  if(P()=="claude")return j.delta?.type=="text_delta"?j.delta.text:Array.isArray(j.content)?j.content.filter(p=>p.type=="text").map(p=>p.text).join(""):"";
   const c=j.choices?.[0];return c?.delta?.content||c?.message?.content||"";
 }
 const json=t=>{try{const j=JSON.parse(t);return(Array.isArray(j)?j[0]:j)||{}}catch(e){return{}}};
@@ -194,23 +240,30 @@ const why=j=>typeof j.error=="string"?j.error:j.error?.message||j.response?.erro
 const talk=()=>voice||S.always;
 
 /* Resposta: o modelo principal comeca; se nada chegar em 5 s, um segundo entra em paralelo e vale o primeiro que responder. */
-function send(t){t=t.trim();if(!t||cur)return;hush();H.push({r:"u",t});persist();ask()}
+function send(t){
+  t=t.trim();if(!t&&!att.length||cur)return;hush();menu(false);
+  if(att.some(x=>x.up)){queued=t;return set("think","Enviando o arquivo")}
+  const m={r:"u",t};if(att.length){m.f=att.map(({up,...x})=>x);att=[];tray()}
+  H.push(m);persist();ask();
+}
 function ask(){
   drop();error=null;info="";note="";turn={};
-  if(!N||!N.hasKey(S.provider))return fail(`Falta a chave de API (${NAMES[S.provider]}). Abra os Ajustes no canto superior e cole a chave, ou escolha outro serviço lá.`);
-  const m=S.models[S.provider].trim();
+  const prov=N?route():S.provider;if(!prov)return fail("Este tipo de arquivo só funciona com o Gemini. Cole uma chave dele nos Ajustes, em Serviço de IA.");
+  if(!N||!N.hasKey(prov))return fail(`Falta a chave de API (${NAMES[prov]}). Abra os Ajustes no canto superior e cole a chave, ou escolha outro serviço lá.`);
+  const m=S.models[prov].trim(),heavy=(H[H.length-1].f||[]).length>0;
   if(!m)return fail("Falta o nome do modelo. Preencha nos Ajustes.");
-  cur={ids:new Map(),win:null,text:"",said:0,segs:0,hedged:false,t0:Date.now()};
-  set("think");render();fire(m);
-  cur.hedge=setTimeout(hedge,5000);limit(PAIRS[S.provider]?30000:60000);
+  cur={prov,ids:new Map(),win:null,text:"",said:0,segs:0,hedged:false,t0:Date.now()};
+  set("think",prov!=S.provider?"O Gemini está vendo o arquivo":heavy?"Vendo o arquivo":undefined);render();fire(m);
+  cur.hedge=setTimeout(hedge,heavy?15000:5000);limit(heavy?90000:PAIRS[prov]?30000:60000);
 }
-function fire(m){const q=build(m),id="r"+Date.now()+Math.random();cur.ids.set(id,m);N.request(id,S.provider,q.url,JSON.stringify(q.h),JSON.stringify(q.b),true)}
-function hedge(){if(!cur||cur.win||cur.hedged||!PAIRS[S.provider])return false;cur.hedged=true;const p=PAIRS[S.provider];fire(S.models[S.provider].trim()==p[0]?p[1]:p[0]);return true}
+function fire(m){const q=build(m),id="r"+Date.now()+Math.random();cur.ids.set(id,m);N.request(id,P(),q.url,JSON.stringify(q.h),JSON.stringify(q.b),true)}
+function hedge(){if(!cur||cur.win||cur.hedged||!PAIRS[P()])return false;cur.hedged=true;const p=PAIRS[P()];fire(S.models[P()].trim()==p[0]?p[1]:p[0]);return true}
 function limit(ms){clearTimeout(cur.limit);cur.limit=setTimeout(()=>cur.text?finish():fail("O serviço demorou demais para responder. Ele pode estar sobrecarregado: tente de novo daqui a pouco."),ms)}
 function drop(){if(!cur)return;clearTimeout(cur.hedge);clearTimeout(cur.limit);cur.ids.forEach((m,id)=>N.cancel(id));cur=null}
 function fail(m){drop();hush();error=m;voice=false;set("idle");render()}
 function keepText(){const t=cur.text.trim();if(t){H.push({r:"a",t});if(H.length>300)H=H.slice(-300);persist()}}
-function cancel(){if(cur){keepText();drop()}voice=false;hush();set("idle","");render()}
+function unqueue(){if(queued==null)return;$("txt").value=queued;queued=null;grow()}
+function cancel(){unqueue();if(cur){keepText();drop()}voice=false;hush();set("idle","");render()}
 function onChunk(r){
   if(!cur||!cur.ids.has(r.id)||cur.win&&cur.win!=r.id)return;
   const j=json(r.body);if(j.error||j.type=="error"||j.type=="response.failed")return onErr(r.id,+j.error?.code||503,why(j));
@@ -222,6 +275,7 @@ function onChunk(r){
   if(talk())feed(false);
 }
 function onHttp(r){
+  if(r.id[0]=="u")return onUpload(r);
   if(r.id[0]=="t")return onVoice(r);
   if(!cur||!cur.ids.has(r.id)||cur.win&&cur.win!=r.id)return;
   if(r.status!=200)return onErr(r.id,r.status,why(json(r.body))||(r.status?"":r.body));
@@ -233,7 +287,7 @@ function onErr(id,st,d){
   cur.ids.delete(id);
   if(cur.win==id)return finish();
   if([-1,404,429,500,502,503,504].includes(st)&&hedge())return;
-  if(st==400&&S.provider=="grok"&&!/api key/i.test(d)&&hedge())return;
+  if(st==400&&P()=="grok"&&!/api key/i.test(d)&&hedge())return;
   if(cur.ids.size)return;
   if(st==402||/credit|billing|spending/i.test(d))return fail("Sua conta do serviço está sem créditos. Adicione créditos no site dele ou escolha outro serviço nos Ajustes. "+d);
   fail(st==-1?"O serviço não devolveu texto. Tente reformular a pergunta.":st==0?"Sem conexão com o serviço. Confira a internet. "+d:
@@ -245,8 +299,76 @@ function onErr(id,st,d){
 function finish(){keepText();if(talk())feed(true);drop();render();if(held)return;if(pend.length)set("speak");else after()}
 function after(){heard=Date.now();voice?listen():set("idle",note||info)}
 
+/* Anexos: imagens sao reduzidas e textos extraidos no celular; video, audio e PDF sobem para o Gemini. */
+const EXT={mp4:"video/mp4",mov:"video/quicktime",webm:"video/webm","3gp":"video/3gpp",mp3:"audio/mpeg",m4a:"audio/m4a",aac:"audio/aac",ogg:"audio/ogg",opus:"audio/ogg",oga:"audio/ogg",wav:"audio/wav",flac:"audio/flac",pdf:"application/pdf"};
+const PLAIN=/\.(txt|md|csv|tsv|json|xml|html?|css|js|ts|py|java|kt|c|cpp|h|cs|php|rb|go|rs|sh|sql|ya?ml|ini|log|srt|rtf)$/i,CAP=120000;
+function chip(x,onX){
+  const d=document.createElement("div"),n=document.createElement("span");d.className="file";
+  if(x.thumb){const i=document.createElement("img");i.src=x.thumb;i.alt=x.name;d.append(i);if(!onX){d.classList.add("pic");return d}}
+  n.textContent=x.name+(x.up?", enviando":x.cut?", só o começo":"");d.append(n);
+  if(onX){const b=document.createElement("button");b.textContent="✕";b.setAttribute("aria-label","Remover "+x.name);b.onclick=onX;d.append(b)}
+  return d;
+}
+function tray(){const w=$("atts");w.innerHTML="";w.hidden=!att.length;att.forEach(x=>w.append(chip(x,()=>{dropAtt(x);att=att.filter(y=>y!==x);tray();flush()})))}
+function menu(on){$("menu").hidden=!on;$("plus").setAttribute("aria-expanded",on)}
+function flush(){if(queued!=null&&!att.some(x=>x.up)){const t=queued;queued=null;set("idle","");send(t)}}
+function say1(t){if(!cur&&mode=="idle")set("idle",t);else $("state").textContent=t}
+async function attach(f){
+  const ext=(f.name.match(/\.(\w+)$/)||[])[1]?.toLowerCase()||"",mime=(EXT[ext]&&!f.type.startsWith("video/")?EXT[ext]:f.type||EXT[ext]||"").replace("audio/x-m4a","audio/m4a").replace("audio/x-wav","audio/wav");
+  const x={id:"u"+Date.now()+"-"+(++seq),name:f.name.slice(0,120),mime};
+  if(att.length>=4)throw"Dá para enviar até 4 arquivos por mensagem.";
+  if(/^image\//.test(mime)&&mime!="image/svg+xml"){
+    x.k="image";const p=await shrink(f);x.thumb=p.thumb;store(x,p.data);
+  }else if(/^(video|audio)\//.test(mime)||mime=="application/pdf"){
+    x.k=mime=="application/pdf"?"pdf":mime.slice(0,5);
+    if(!/^(video\/(mp4|mpeg|quicktime|avi|x-flv|mpg|webm|wmv|3gpp)|audio\/(wav|mp3|mpeg|aiff|aac|ogg|flac|m4a|mp4|opus|webm)|application\/pdf)$/.test(mime))throw`O formato de "${x.name}" não é aceito. Converta para MP4 ou MP3.`;
+    if(!N.hasKey("gemini"))throw"Vídeo, áudio e PDF precisam de uma chave do Gemini. Cole a chave nos Ajustes, em Serviço de IA.";
+    if(f.size>200e6)throw"O arquivo passa de 200 MB. Envie um menor.";
+    x.up=true;N.upload(x.id,x.name,mime);
+  }else{
+    let t;if(/^(docx|xlsx|pptx)$/.test(ext))t=await office(f,ext);
+    else if(PLAIN.test(f.name)||/^text\//.test(mime)||mime=="application/json")t=await plainText(f);
+    else throw`Não consigo ler "${x.name}". Aceito PDF, Word, Excel, PowerPoint (docx, xlsx, pptx) e arquivos de texto.`;
+    if(!t.trim())throw`Não achei texto em "${x.name}".`;
+    x.k="text";x.cut=t.length>CAP;store(x,t.slice(0,CAP));
+  }
+  att.push(x);tray();
+}
+function store(x,d){bytes.set(x.id,d);N.putFile(x.id,d)}
+function shrink(f){return new Promise((ok,no)=>{
+  const u=URL.createObjectURL(f),i=new Image(),fit=(m,q)=>{const k=document.createElement("canvas"),z=Math.min(1,m/Math.max(i.width,i.height)),c=k.getContext("2d");k.width=Math.max(1,i.width*z);k.height=Math.max(1,i.height*z);c.fillStyle="#fff";c.fillRect(0,0,k.width,k.height);c.drawImage(i,0,0,k.width,k.height);return k.toDataURL("image/jpeg",q)};
+  i.onload=()=>{ok({data:fit(1568,.85).split(",")[1],thumb:fit(320,.7)});URL.revokeObjectURL(u)};i.onerror=()=>{URL.revokeObjectURL(u);no("Não consegui abrir esta imagem. Tente em JPG ou PNG.")};i.src=u})}
+async function plainText(f){const b=await f.slice(0,4e6).arrayBuffer();try{return new TextDecoder("utf-8",{fatal:f.size<=4e6}).decode(b)}catch(e){return new TextDecoder("windows-1252").decode(b)}}
+async function office(f,ext){
+  if(f.size>40e6)throw"O documento passa de 40 MB.";
+  const b=new Uint8Array(await f.arrayBuffer()),v=new DataView(b.buffer),files={};let e=b.length-22;
+  while(e>=0&&v.getUint32(e,true)!=0x06054b50)e--;if(e<0)throw"Este documento está corrompido ou protegido por senha.";
+  for(let p=v.getUint32(e+16,true),n=v.getUint16(e+10,true);n--;){const l=v.getUint16(p+28,true);files[new TextDecoder().decode(b.subarray(p+46,p+46+l))]=[v.getUint16(p+10,true),v.getUint32(p+20,true),v.getUint32(p+42,true)];p+=46+l+v.getUint16(p+30,true)+v.getUint16(p+32,true)}
+  const xml=async n=>{
+    if(!files[n])return null;const[m,z,o]=files[n],at=o+30+v.getUint16(o+26,true)+v.getUint16(o+28,true),d=b.subarray(at,at+z);
+    if(!m)return new DOMParser().parseFromString(new TextDecoder().decode(d),"text/xml");
+    const rd=new Blob([d]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader(),dec=new TextDecoder();let t="",c;
+    while(!(c=await rd.read()).done){t+=dec.decode(c.value,{stream:true});if(t.length>60e6)throw"O documento é grande demais."}
+    return new DOMParser().parseFromString(t,"text/xml");
+  };
+  const all=(d,t)=>[...d.getElementsByTagName(t)],txt=(d,t)=>all(d,t).map(x=>x.textContent).join("");
+  const nums=re=>Object.keys(files).filter(n=>re.test(n)).sort((a,b)=>a.match(/\d+/)-b.match(/\d+/));
+  if(ext=="docx"){const d=await xml("word/document.xml");return d?all(d,"w:p").map(p=>txt(p,"w:t")).join("\n"):""}
+  if(ext=="pptx"){const o=[];for(const n of nums(/^ppt\/slides\/slide\d+\.xml$/)){const d=await xml(n);o.push(`Slide ${n.match(/\d+/)[0]}\n`+all(d,"a:p").map(p=>txt(p,"a:t")).filter(Boolean).join("\n"))}return o.join("\n\n")}
+  const sd=await xml("xl/sharedStrings.xml"),ss=sd?all(sd,"si").map(x=>txt(x,"t")):[],o=[];
+  for(const n of nums(/^xl\/worksheets\/sheet\d+\.xml$/)){const d=await xml(n);o.push(`Planilha ${n.match(/\d+/)[0]}\n`+all(d,"row").map(l=>all(l,"c").map(c=>{const w=c.getElementsByTagName("v")[0]?.textContent||"",k=c.getAttribute("t");return(c.getAttribute("r")||"")+"="+(k=="s"?ss[+w]??"":k=="inlineStr"?txt(c,"t"):w)}).filter(x=>!x.endsWith("=")).join(" | ")).filter(Boolean).join("\n"))}
+  return o.every(x=>!x.includes("="))?"":o.join("\n\n");
+}
+function onUpload(r){
+  const x=att.find(y=>y.id==r.id);if(!x)return;const f=json(r.body).file;
+  if(r.status==200&&f&&f.uri&&f.state=="ACTIVE"){delete x.up;x.uri=f.uri;x.exp=Date.now()+47*3600000;tray();return flush()}
+  att=att.filter(y=>y!==x);tray();const w=why(json(r.body));
+  const m=`Não consegui enviar "${x.name}". `+(r.status==429?"Limite de uso do Gemini atingido.":r.status==0?"Confira a internet e tente de novo.":w||"O Gemini não conseguiu abrir o arquivo.");
+  if(queued!=null){unqueue();voice=false;set("idle",m)}else say1(m);
+}
+
 /* Fala: a primeira frase sai assim que fica pronta; o resto vai em blocos maiores. */
-let pend=[],seq=0,player=null,note="",turn={},cool={},lastWhy="";
+let pend=[],player=null,note="",turn={},cool={},lastWhy="";
 function feed(end){
   for(;;){
     const rest=cur.text.slice(cur.said);if(!rest.trim())return;
@@ -364,13 +486,16 @@ function onNative(e,d){
     voice=false;set("idle",{denied:"Sem permissão para o microfone. Libere nas configurações do Android.",unavailable:"Este celular não tem reconhecimento de voz. Instale o app Google.",2:"Sem internet para reconhecer a voz.",1:"Sem internet para reconhecer a voz."}[d]||"O reconhecimento de voz falhou. Toque no microfone para tentar de novo.")}
 }
 function silence(){if(held)return resume();if(Date.now()-heard<180000)return listen();voice=false;set("idle","Encerrei após 3 minutos sem ouvir nada. Toque no microfone para voltar.")}
-function onBack(){if(!$("cfg").hidden){closeCfg();return true}if(!$("chats").hidden||!$("prof").hidden){pages();return true}return false}
+function onBack(){if(!$("menu").hidden){menu(false);return true}if(!$("cfg").hidden){closeCfg();return true}if(!$("chats").hidden||!$("prof").hidden){pages();return true}return false}
 
 $("mic").onclick=()=>{if(!N)return;if(voice||mode=="speak")cancel();else if(!cur){voice=true;listen()}};
 $("stage").onclick=()=>{if(voice&&mode=="speak"){held=true;yieldTo();listen()}else $("mic").onclick()};
-$("send").onclick=()=>{if(cur)return cancel();const t=$("txt").value;if(!t.trim())return;voice=false;$("txt").value="";grow();send(t)};
+$("send").onclick=()=>{if(cur||queued!=null)return cancel();const t=$("txt").value;if(!t.trim()&&!att.length)return;voice=false;$("txt").value="";grow();send(t)};
 function grow(){const t=$("txt");t.style.height="46px";t.style.height=Math.min(130,t.scrollHeight+2)+"px"}
 $("txt").oninput=grow;
+$("plus").onclick=()=>menu($("menu").hidden);
+document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{menu(false);const i=$("file");i.value="";i.accept=b.dataset.k;i.click()});
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f||!N)return;try{say1("Abrindo o arquivo");await attach(f);say1("")}catch(x){say1(typeof x=="string"?x:"Não consegui abrir este arquivo.")}};
 const when=t=>{const d=new Date(t);return d.toDateString()==new Date().toDateString()?d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})};
 const PAL=[["#5fdcff","#3b2fa8"],["#ff6fae","#4a1c8c"],["#ffd08a","#a8325e"],["#8dffcf","#14558c"]];
 function list(){
@@ -379,9 +504,9 @@ function list(){
   chats.forEach(c=>{
     const d=document.createElement("div"),b=document.createElement("button"),x=document.createElement("button"),a=document.createElement("div"),s=document.createElement("span"),t=document.createElement("b"),i=document.createElement("i"),h=document.createElement("time"),p=PAL[c.id%4];
     d.className="item";b.className="pick";x.className="del";a.className="ava";a.style.background=`radial-gradient(circle at 32% 28%,${p[0]},${p[1]} 58%,#0b0b18)`;
-    t.textContent=c.m[0]?.t||"Conversa";i.textContent=c.m.length>1?plain(c.m[c.m.length-1].t):"Sem resposta";h.textContent=when(c.t);
+    t.textContent=c.m[0]?.t||c.m[0]?.f?.[0]?.name||"Conversa";i.textContent=c.m.length>1?plain(c.m[c.m.length-1].t):"Sem resposta";h.textContent=when(c.t);
     x.textContent="Apagar";x.setAttribute("aria-label","Apagar conversa: "+t.textContent.slice(0,40));
-    x.onclick=()=>{if(x.dataset.s){if(C===c){drop();hush();voice=false;C=null;H=[];error=null;info="";set("idle","");render()}chats=chats.filter(y=>y!==c);save("chats",chats);list()}else{x.dataset.s=1;x.textContent="Confirma?";x.style.color="var(--hot)";setTimeout(()=>{delete x.dataset.s;x.textContent="Apagar";x.style.color=""},3000)}};
+    x.onclick=()=>{if(x.dataset.s){if(C===c){drop();hush();voice=false;C=null;H=[];error=null;info="";set("idle","");render()}purge(c);chats=chats.filter(y=>y!==c);save("chats",chats);list()}else{x.dataset.s=1;x.textContent="Confirma?";x.style.color="var(--hot)";setTimeout(()=>{delete x.dataset.s;x.textContent="Apagar";x.style.color=""},3000)}};
     b.onclick=()=>show(c);s.append(t,i);b.append(a,s,h);d.append(b,x);L.append(d)});
 }
 $("list").onclick=()=>{list();pages("chats")};

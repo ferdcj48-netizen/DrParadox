@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
@@ -27,6 +28,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -48,6 +52,7 @@ public class MainActivity extends Activity {
     private static final String NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
     static volatile MainActivity current;
     private ValueCallback<Uri[]> fileCallback;
+    private volatile Uri picked;
     private boolean wantsService;
     private boolean serviceOn;
     private String aiName = "";
@@ -104,7 +109,9 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int req, int result, Intent d) {
         super.onActivityResult(req, result, d);
         if (req != REQ_FILE || fileCallback == null) return;
-        fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, d));
+        Uri[] uris = WebChromeClient.FileChooserParams.parseResult(result, d);
+        if (uris != null && uris.length > 0) picked = uris[0];
+        fileCallback.onReceiveValue(uris);
         fileCallback = null;
     }
 
@@ -376,6 +383,119 @@ public class MainActivity extends Activity {
             tts.setSpeechRate(rate);
             String t = text.length() > 3500 ? text.substring(0, 3500) : text;
             if (tts.speak(t, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) emit("ttsError", "");
+        }
+
+        private File attachment(String id) {
+            if (!id.matches("[A-Za-z0-9-]+")) throw new IllegalArgumentException("id");
+            File dir = new File(getFilesDir(), "anexos");
+            dir.mkdirs();
+            return new File(dir, id);
+        }
+
+        @JavascriptInterface public void putFile(String id, String content) {
+            try (OutputStream o = new FileOutputStream(attachment(id))) {
+                o.write(content.getBytes(StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                // Sem espaco: o anexo vale so ate fechar o app.
+            }
+        }
+
+        @JavascriptInterface public String getFile(String id) {
+            try {
+                return read(new FileInputStream(attachment(id)));
+            } catch (java.io.IOException e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface public void dropFile(String id) { attachment(id).delete(); }
+
+        private HttpURLConnection open(String id, String url, String method) throws java.io.IOException {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            if (running.replace(id, c) == null) throw new java.io.IOException("Cancelado");
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(180000);
+            c.setRequestMethod(method);
+            c.setRequestProperty("x-goog-api-key", keys.getString("gemini", ""));
+            return c;
+        }
+
+        /** Sobe o ultimo arquivo escolhido para a API de arquivos do Gemini e espera ficar pronto. */
+        @JavascriptInterface public void upload(String id, String name, String mime) {
+            final Uri uri = picked;
+            final String api = "https://generativelanguage.googleapis.com/";
+            new Thread(() -> {
+                int status = 0;
+                String result;
+                File copy = null;
+                try {
+                    running.put(id, (HttpURLConnection) new URL(api).openConnection());
+                    long size = -1;
+                    try (AssetFileDescriptor fd = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                        if (fd != null) size = fd.getLength();
+                    } catch (java.io.IOException e) {
+                        size = -1;
+                    }
+                    if (size < 0) {
+                        copy = File.createTempFile("envio", null, getCacheDir());
+                        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(copy)) {
+                            pipe(in, o);
+                        }
+                        size = copy.length();
+                    }
+                    HttpURLConnection c = open(id, api + "upload/v1beta/files", "POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    c.setRequestProperty("X-Goog-Upload-Protocol", "resumable");
+                    c.setRequestProperty("X-Goog-Upload-Command", "start");
+                    c.setRequestProperty("X-Goog-Upload-Header-Content-Length", String.valueOf(size));
+                    c.setRequestProperty("X-Goog-Upload-Header-Content-Type", mime);
+                    try (OutputStream o = c.getOutputStream()) {
+                        o.write(new JSONObject().put("file", new JSONObject().put("display_name", name))
+                                .toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    status = c.getResponseCode();
+                    result = read(status < 400 ? c.getInputStream() : c.getErrorStream());
+                    String target = c.getHeaderField("X-Goog-Upload-URL");
+                    if (status == 200 && target != null && target.startsWith(api)) {
+                        c = open(id, target, "POST");
+                        c.setDoOutput(true);
+                        c.setFixedLengthStreamingMode(size);
+                        c.setRequestProperty("X-Goog-Upload-Offset", "0");
+                        c.setRequestProperty("X-Goog-Upload-Command", "upload, finalize");
+                        try (InputStream in = copy != null ? new FileInputStream(copy) : getContentResolver().openInputStream(uri);
+                                OutputStream o = c.getOutputStream()) {
+                            pipe(in, o);
+                        }
+                        status = c.getResponseCode();
+                        result = read(status < 400 ? c.getInputStream() : c.getErrorStream());
+                        for (int i = 0; i < 90 && status == 200; i++) {
+                            JSONObject f = new JSONObject(result).getJSONObject("file");
+                            if (!"PROCESSING".equals(f.optString("state"))) break;
+                            Thread.sleep(2000);
+                            c = open(id, api + "v1beta/" + f.getString("name"), "GET");
+                            status = c.getResponseCode();
+                            result = read(status < 400 ? c.getInputStream() : c.getErrorStream());
+                            if (status == 200) result = "{\"file\":" + result + "}";
+                        }
+                    }
+                } catch (Exception e) {
+                    status = 0;
+                    result = String.valueOf(e.getMessage());
+                } finally {
+                    if (copy != null) copy.delete();
+                }
+                running.remove(id);
+                send("http", id, status, result);
+            }).start();
+        }
+
+        private void pipe(InputStream in, OutputStream out) throws java.io.IOException {
+            if (in == null) throw new java.io.IOException("Arquivo indisponivel");
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
 
         @JavascriptInterface public void cancel(String id) {
