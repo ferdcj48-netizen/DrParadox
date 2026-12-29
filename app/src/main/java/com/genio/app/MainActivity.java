@@ -537,6 +537,50 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** Cria ou edita uma imagem com o FLUX.2 klein no Workers AI, que recebe um formulario com arquivos. */
+        @JavascriptInterface public void flux(String id, String account, String prompt, int width, int height, String images, String saveAs) {
+            new Thread(() -> {
+                int status = 0;
+                String result;
+                try {
+                    if (!account.matches("[0-9a-f]{32}")) throw new java.io.IOException("ID da conta inválido");
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://api.cloudflare.com/client/v4/accounts/"
+                            + account + "/ai/run/@cf/black-forest-labs/flux-2-klein-4b").openConnection();
+                    running.put(id, c);
+                    String mark = "genio" + System.nanoTime();
+                    c.setInstanceFollowRedirects(false);
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(200000);
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Authorization", "Bearer " + keys.getString("cloudflare", ""));
+                    c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + mark);
+                    byte[] form = MultipartForm.build(mark, prompt, width, height, new JSONArray(images));
+                    c.setFixedLengthStreamingMode(form.length);
+                    try (OutputStream o = c.getOutputStream()) {
+                        o.write(form);
+                    }
+                    status = c.getResponseCode();
+                    result = read(status < 400 ? c.getInputStream() : c.getErrorStream());
+                    JSONObject found = status == 200 ? new JSONObject(result).optJSONObject("result") : null;
+                    String image = found == null ? "" : found.optString("image");
+                    if (!image.isEmpty()) {
+                        byte[] raw = java.util.Base64.getDecoder().decode(image);
+                        try (OutputStream o = new FileOutputStream(attachment(saveAs))) {
+                            o.write(raw);
+                        }
+                        String mime = raw.length > 1 && (raw[0] & 0xFF) == 0xFF && (raw[1] & 0xFF) == 0xD8 ? "image/jpeg" : "image/png";
+                        result = new JSONObject().put("saved", true).put("mime", mime).toString();
+                    }
+                } catch (Exception e) {
+                    status = 0;
+                    result = String.valueOf(e.getMessage());
+                }
+                if (running.remove(id) == null) attachment(saveAs).delete();
+                send("http", id, status, result);
+            }).start();
+        }
+
         private void download(String id, String file, File target) throws Exception {
             for (int i = 0; ; i++) {
                 HttpURLConnection c = open(id, file, "GET");

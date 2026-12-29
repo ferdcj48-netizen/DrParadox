@@ -94,7 +94,7 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <button id="stage" aria-label="Conversar por voz"><canvas id="scope"></canvas></button>
 <main id="log"></main>
 <div id="state" role="status"></div>
-<div id="bar"><div id="menu" hidden><button data-k="image/*"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>Foto</button><button data-k="video/*"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 11l6-3v8l-6-3"/></svg>Vídeo</button><button data-k="audio/*"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>Áudio</button><button data-k="*/*"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>Documento</button><button data-t="image"><svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>Criar imagem</button><button data-t="video"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Criar vídeo</button></div><div id="tool" hidden><b id="tname"></b><select id="ratio" aria-label="Formato"></select><select id="secs" aria-label="Duração"></select><button id="tx" aria-label="Sair da criação">✕</button></div><div id="atts" hidden></div><input type="file" id="file" hidden><textarea id="txt" rows="1" placeholder="Pergunte algo" aria-label="Mensagem"></textarea><div class="btns">
+<div id="bar"><div id="menu" hidden><button data-k="image/*"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>Foto</button><button data-k="video/*"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 11l6-3v8l-6-3"/></svg>Vídeo</button><button data-k="audio/*"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>Áudio</button><button data-k="*/*"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>Documento</button><button data-t="image"><svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>Criar imagem</button><button data-t="video"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Criar vídeo</button></div><div id="tool" hidden><b id="tname"></b><select id="eng" aria-label="Qualidade"><option value="flux">Grátis (FLUX)</option><option value="banana">Nano Banana (pago)</option></select><select id="ratio" aria-label="Formato"></select><select id="secs" aria-label="Duração"></select><button id="tx" aria-label="Sair da criação">✕</button></div><div id="atts" hidden></div><input type="file" id="file" hidden><textarea id="txt" rows="1" placeholder="Pergunte algo" aria-label="Mensagem"></textarea><div class="btns">
 <button class="round" id="plus" aria-label="Anexar arquivo" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <button class="round" id="mic" aria-label="Conversar por voz"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
 <button class="round go" id="send" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div>
@@ -109,6 +109,10 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <label>Modelo<input id="model" autocapitalize="off" autocomplete="off"></label>
 <label><span id="keyL"></span><input id="key" type="password" autocomplete="off"></label>
 <small id="keyS"></small>
+<h3>Imagens grátis (Cloudflare)</h3>
+<label>ID da conta<input id="cfacc" autocapitalize="off" autocomplete="off" placeholder="32 letras e números"></label>
+<label>Token do Workers AI<input id="cftok" type="password" autocomplete="off"></label>
+<small>Usado só para criar e editar imagens com o FLUX. O token fica guardado neste celular.</small>
 <h3>Personalidade</h3>
 <label>Nome<input id="cname" maxlength="30"></label>
 <label>Sarcasmo<select id="sass"><option value="0">Leve</option><option value="1">Ácido</option><option value="2">Sem piedade</option></select></label>
@@ -152,7 +156,7 @@ const RULES=`Regras fixas:
 - Se a pessoa estiver sofrendo de verdade, em perigo ou falando de saúde ou segurança, largue o sarcasmo e ajude com seriedade.
 - Você é uma IA. Se perguntarem a sério, confirme.
 - Você não cria nem edita imagens ou vídeos pela conversa. Se pedirem, diga para tocar no + e escolher Criar imagem ou Criar vídeo.`;
-const DEF={provider:"grok",models:{grok:"grok-4.3",gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"x:sirius",always:false,bg:true,barge:"9",robot:false};
+const DEF={provider:"grok",models:{grok:"grok-4.3",gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"x:sirius",always:false,bg:true,barge:"9",robot:false,cfacc:"",eng:"flux"};
 const N=window.Native;
 const load=(k,d)=>{try{return JSON.parse(N?N.load(k):localStorage.getItem(k))||d}catch(e){return d}};
 const save=(k,v)=>{try{const j=JSON.stringify(v);N?N.store(k,j):localStorage.setItem(k,j)}catch(e){}};
@@ -243,7 +247,7 @@ function parse(j){
   const c=j.choices?.[0];return c?.delta?.content||c?.message?.content||"";
 }
 const json=t=>{try{const j=JSON.parse(t);return(Array.isArray(j)?j[0]:j)||{}}catch(e){return{}}};
-const why=j=>typeof j.error=="string"?j.error:j.error?.message||j.response?.error?.message||(j.type=="error"?j.message:"")||"";
+const why=j=>j.errors?.[0]?.message||(typeof j.error=="string"?j.error:j.error?.message||j.response?.error?.message||(j.type=="error"?j.message:"")||"");
 const talk=()=>voice||S.always;
 
 /* Resposta: o modelo principal comeca; se nada chegar em 5 s, um segundo entra em paralelo e vale o primeiro que responder. */
@@ -252,7 +256,7 @@ function send(t){
   if(tool&&!t){voice=false;return set("idle","Descreva o que você quer criar ou mudar.")}
   if(att.some(x=>x.up)){queued=t;return set("think","Enviando o arquivo")}
   const m={r:"u",t};if(att.length){m.f=att.map(({up,...x})=>x);att=[];tray()}
-  if(tool){m.tool=tool.k=="video"?{k:"video",ratio:$("ratio").value,secs:$("secs").value,prev:tool.prev}:{k:"image",ratio:$("ratio").value};pickTool(null)}
+  if(tool){m.tool=tool.k=="video"?{k:"video",ratio:$("ratio").value,secs:$("secs").value,prev:tool.prev}:{k:"image",ratio:$("ratio").value,eng:$("eng").value};pickTool(null)}
   H.push(m);persist();ask();
 }
 function ask(){
@@ -383,19 +387,44 @@ const API="https://generativelanguage.googleapis.com/v1beta/",BANANA=["gemini-na
 function pickTool(t){
   tool=t;$("tool").hidden=!t;$("txt").placeholder=!t?"Pergunte algo":t.prev||att.length?"Diga o que mudar":t.k=="image"?"Descreva a imagem":"Descreva o vídeo";if(!t)return;
   const opt=(e,l)=>{$(e).innerHTML="";l.forEach(o=>$(e).append(new Option(o[1],o[0])))},vid=t.k=="video",ed=vid&&(t.prev||att.some(x=>x.k=="video"));
-  $("tname").textContent=vid?(ed?"Editar vídeo, cerca de US$ 0,07 por segundo":"Criar vídeo"):"Imagem com Nano Banana, cerca de US$ 0,03";
+  $("tname").textContent=vid?(ed?"Editar vídeo, cerca de US$ 0,07 por segundo":"Criar vídeo"):"";
   opt("ratio",vid?[["16:9","Deitado 16:9"],["9:16","Em pé 9:16"]]:[["","Formato automático"],["1:1","Quadrado 1:1"],["3:4","Retrato 3:4"],["9:16","Em pé 9:16"],["4:3","Paisagem 4:3"],["16:9","Deitado 16:9"]]);
   opt("secs",[["5s","5 segundos"],["10s","10 segundos"],["15s","15 segundos"]]);
   if(vid&&!ed)price();
+  $("eng").hidden=vid;$("eng").value=S.eng;if(!vid)engine();
   $("secs").hidden=!vid||ed;$("ratio").hidden=ed;
 }
+function engine(){$("tname").textContent=$("eng").value=="flux"?"Imagem grátis com FLUX.2":"Imagem com Nano Banana, cerca de US$ 0,03"}
 function price(){$("tname").textContent="Criar vídeo, cerca de US$ "+(parseInt($("secs").value)*.07).toFixed(2).replace(".",",")}
 function make(m){
-  const f=m.f||[],img=m.tool.k=="image";
-  if(!N||!N.hasKey("gemini"))return fail("Criar imagens e vídeos precisa de uma chave do Gemini com faturamento ativado. Cole a chave nos Ajustes, em Serviço de IA.");
+  const f=m.f||[],img=m.tool.k=="image",flux=img&&m.tool.eng=="flux";
+  if(flux){
+    if(!N||!N.hasKey("cloudflare")||!S.cfacc)return fail("Para criar imagens grátis, cole o ID da conta e o token da Cloudflare nos Ajustes.");
+    if(!/^[0-9a-f]{32}$/.test(S.cfacc))return fail("O ID da conta da Cloudflare deve ter 32 letras e números. Confira nos Ajustes.");
+  }else if(!N||!N.hasKey("gemini"))return fail("Criar imagens e vídeos precisa de uma chave do Gemini com faturamento ativado. Cole a chave nos Ajustes, em Serviço de IA.");
   if(f.some(a=>a.k!="image"&&(img||a.k!="video")))return fail(img?"Para imagens, anexe só fotos.":"Para vídeos, anexe só fotos ou um vídeo.");
-  cur={prov:"gemini",make:m.tool.k,ids:new Map(),win:null,text:"",said:0,segs:0,hedged:true,t0:Date.now(),req:m,n:0};
-  set("think",img?"Criando a imagem":"Criando o vídeo. Pode levar alguns minutos");render();fireMake();limit(img?240000:660000);
+  cur={prov:flux?"cloudflare":"gemini",make:m.tool.k,ids:new Map(),win:null,text:"",said:0,segs:0,hedged:true,t0:Date.now(),req:m,n:0};
+  set("think",img?"Criando a imagem":"Criando o vídeo. Pode levar alguns minutos");render();flux?fireFlux(cur):fireMake();limit(img?240000:660000);
+}
+const SIZES={"1:1":[1024,1024],"3:4":[880,1168],"9:16":[752,1328],"4:3":[1168,880],"16:9":[1328,752]};
+/* A Cloudflare aceita ate 4 fotos de referencia, com menos de 512 px. */
+async function fireFlux(job){
+  const m=job.req,pics=[];let size=SIZES[m.tool.ratio];
+  try{for(const a of m.f||[]){
+    const i=new Image();i.src="data:image/jpeg;base64,"+body(a);await i.decode();
+    if(!size){const q=i.width/i.height;size=Object.values(SIZES).sort((x,y)=>Math.abs(Math.log(x[0]/x[1]/q))-Math.abs(Math.log(y[0]/y[1]/q)))[0]}
+    const k=document.createElement("canvas"),z=Math.min(1,511/Math.max(i.width,i.height));k.width=Math.max(1,i.width*z);k.height=Math.max(1,i.height*z);k.getContext("2d").drawImage(i,0,0,k.width,k.height);pics.push(k.toDataURL("image/jpeg",.92).split(",")[1]);
+  }}catch(e){if(cur===job)fail("Não consegui abrir a foto anexada. Envie de novo.");return}
+  if(cur!==job)return;size=size||SIZES["1:1"];
+  const id="m"+Date.now()+"-"+(++seq),file="g"+id+".png";cur.ids.set(id,file);
+  N.flux(id,S.cfacc,m.t,size[0],size[1],JSON.stringify(pics),file);
+}
+function fluxFail(st,w,raw){
+  fail(/3030|flagged|nsfw/i.test(raw)?"O filtro da Cloudflare barrou este pedido. Às vezes é engano: tente descrever com outras palavras.":
+    st==429||/neurons|allocation|daily/i.test(raw)?"A cota grátis de hoje acabou. Ela volta às 21h no horário de Brasília. "+w:
+    st==401||st==403?"A Cloudflare recusou o token. Confira nos Ajustes se ele tem permissão para o Workers AI. "+w:
+    st==404||/7003|7000/.test(raw)?"A Cloudflare não achou a conta ou o modelo. Confira o ID da conta nos Ajustes. "+w:
+    st==0?"A conexão caiu antes de terminar. "+w:`A Cloudflare não criou a imagem (erro ${st}). `+w);
 }
 function fireMake(){
   const m=cur.req,o=m.tool,f=m.f||[],img=o.k=="image",id="m"+Date.now()+"-"+(++seq),file="g"+id+(img?".png":".mp4");cur.ids.set(id,file);
@@ -411,6 +440,7 @@ function onMade(r){
   if(r.status==200&&j.saved){
     H.push({r:"a",t:"",g:{id:file,k,mime:j.mime||(k=="image"?"image/png":"video/mp4"),iid:j.iid||""}});persist();drop();render();return after();
   }
+  if(cur.prov=="cloudflare")return fluxFail(r.status,w,r.body);
   const bill=/free.?tier|limit: 0\b|billing|FAILED_PRECONDITION/i.test(r.body);
   if(k=="image"&&!bill&&cur.n==0&&[404,429,500,503].includes(r.status)){cur.ids.clear();cur.n=1;return fireMake()}
   fail(bill?"O Google só libera criação de imagens e vídeos com faturamento ativado na conta do Gemini. Ative no Google AI Studio. "+w:
@@ -565,6 +595,7 @@ $("plus").onclick=()=>menu($("menu").hidden);
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{menu(false);const i=$("file");i.value="";i.accept=b.dataset.k;i.click()});
 document.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{menu(false);pickTool({k:b.dataset.t});$("txt").focus()});
 $("secs").onchange=price;
+$("eng").onchange=()=>{S.eng=$("eng").value;save("cfg",S);engine()};
 $("tx").onclick=()=>pickTool(null);
 $("file").onchange=async e=>{const f=e.target.files[0];if(!f||!N)return;try{say1("Abrindo o arquivo");await attach(f);if(tool)pickTool(tool);say1("")}catch(x){say1(typeof x=="string"?x:"Não consegui abrir este arquivo.")}};
 const when=t=>{const d=new Date(t);return d.toDateString()==new Date().toDateString()?d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})};
@@ -592,10 +623,10 @@ function voices(){const l=N?JSON.parse(N.voices()):[];if(S.voice&&!maker(S.voice
 function fields(){$("urlL").hidden=S.provider!="openai";$("model").value=S.models[S.provider];$("key").value="";const p=PAIRS[S.provider];$("speedL").hidden=!p;$("speed").innerHTML="";if(p){[[p[0],"Mais rápidas"],[p[1],"Mais inteligentes"],["","Outro modelo"]].forEach(o=>$("speed").append(new Option(o[1],o[0])));$("speed").value=p.includes(S.models[S.provider])?S.models[S.provider]:""}$("keyL").textContent="Chave de API"+(PAIRS[S.provider]||S.provider=="claude"?" ("+NAMES[S.provider]+")":"");
   const has=N&&N.hasKey(S.provider);$("key").placeholder=has?"Chave salva. Cole outra para trocar":"Cole sua chave aqui";
   $("keyS").textContent="A chave fica guardada só neste celular e vai apenas para o serviço escolhido."}
-$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate","barge"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;$("robot").checked=S.robot;$("bg").checked=S.bg;voices();fields();pages("cfg");$("cfg").scrollTop=0};
+$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate","barge"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;$("robot").checked=S.robot;$("bg").checked=S.bg;$("cfacc").value=S.cfacc;$("cftok").value="";$("cftok").placeholder=N&&N.hasKey("cloudflare")?"Token salvo. Cole outro para trocar":"Cole seu token aqui";voices();fields();pages("cfg");$("cfg").scrollTop=0};
 function keep(){S.models={...S.models,[S.provider]:$("model").value.trim()};if($("key").value.trim()&&N)N.saveKey(S.provider,$("key").value)}
 $("provider").onchange=()=>{keep();S.provider=$("provider").value;const v=maker($("voice").value);if(v&&S.provider=="grok"&&v!="grok")$("voice").value="x:sirius";if(v&&S.provider=="gemini"&&v!="gemini")$("voice").value="g:Algenib";fields()};
-function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice","barge"].forEach(k=>S[k]=$(k).value);bump=0;S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;S.robot=$("robot").checked;S.bg=$("bg").checked;save("cfg",S);hush();cool={};note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
+function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice","barge"].forEach(k=>S[k]=$(k).value);bump=0;S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;S.cfacc=$("cfacc").value.trim().toLowerCase();if($("cftok").value.trim()&&N)N.saveKey("cloudflare",$("cftok").value);S.robot=$("robot").checked;S.bg=$("bg").checked;save("cfg",S);hush();cool={};note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
 $("close").onclick=closeCfg;
 $("reset").onclick=()=>$("persona").value=PERSONA;
 $("test").onclick=()=>{if(!N)return;hush();cool={};note="";turn={};S.robot=$("robot").checked;["voice","pitch","rate"].forEach(k=>S[k]=$(k).value);if($("key").value.trim())keep();$("vmsg").textContent=maker(S.voice)&&!N.hasKey(maker(S.voice))?`Esta voz precisa de uma chave do ${NAMES[maker(S.voice)]}. `:"Preparando a voz";say("Parabéns, você descobriu o botão de testar voz. A ciência nunca mais será a mesma.")};
