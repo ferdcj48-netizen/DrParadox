@@ -107,6 +107,8 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <label>Tom<input id="pitch" type="range" min="0.5" max="1.5" step="0.05"></label></div>
 <label>Velocidade<input id="rate" type="range" min="0.6" max="1.8" step="0.05"></label>
 <label class="chk"><input id="always" type="checkbox">Falar também as respostas digitadas</label>
+<label class="chk"><input id="robot" type="checkbox">Usar a voz do celular se a natural falhar</label>
+<small>Desligado, a resposta fica só em texto quando a voz natural não estiver disponível.</small>
 <label>Interromper quando eu falar<select id="barge"><option value="6">Muito sensível</option><option value="9">Normal</option><option value="14">Só com voz alta</option><option value="">Desligado</option></select></label>
 <small>Se ele parar sozinho, use "Só com voz alta" ou fones de ouvido. Tocar no astro também interrompe.</small>
 <label class="chk"><input id="bg" type="checkbox">Continuar a conversa por voz fora do app</label>
@@ -131,7 +133,7 @@ const RULES=`Regras fixas:
 - Isto pode ser lido em voz alta: responda curto (2 a 5 frases) e em texto corrido, a menos que a pessoa peça detalhes, código ou lista.
 - Se a pessoa estiver sofrendo de verdade, em perigo ou falando de saúde ou segurança, largue o sarcasmo e ajude com seriedade.
 - Você é uma IA. Se perguntarem a sério, confirme.`;
-const DEF={provider:"grok",models:{grok:"grok-4.3",gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"x:sirius",always:false,bg:true,barge:"9"};
+const DEF={provider:"grok",models:{grok:"grok-4.3",gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"x:sirius",always:false,bg:true,barge:"9",robot:false};
 const N=window.Native;
 const load=(k,d)=>{try{return JSON.parse(N?N.load(k):localStorage.getItem(k))||d}catch(e){return d}};
 const save=(k,v)=>{try{const j=JSON.stringify(v);N?N.store(k,j):localStorage.setItem(k,j)}catch(e){}};
@@ -167,7 +169,7 @@ function render(){
   L.scrollTop=H.length?L.scrollHeight:0;
 }
 let was=false;
-function set(m,msg){mode=m;if(voice!=was){was=voice;if(voice)heard=Date.now();if(N)N.voice(voice,!!S.bg,S.cname)}if(voice&&N)N.status({listen:"Ouvindo",think:"Pensando",speak:"Falando"}[m]||"");document.body.classList.toggle("voice",voice);$("stage").setAttribute("aria-label",voice?"Encerrar conversa por voz":"Conversar por voz");$("vmsg").textContent=m=="speak"&&msg||"";$("state").textContent=msg??{idle:"",listen:"Ouvindo",think:"Pensando",speak:"Falando. Toque no microfone para parar."}[m];
+function set(m,msg){mode=m;if(voice!=was){was=voice;if(voice)heard=Date.now();if(N)N.voice(voice,!!S.bg,S.cname)}if(voice&&N)N.status({listen:"Ouvindo",think:"Pensando",speak:"Falando"}[m]||"");document.body.classList.toggle("voice",voice);$("stage").setAttribute("aria-label",voice?"Encerrar conversa por voz":"Conversar por voz");$("vmsg").textContent=(m=="speak"?msg:note)||"";$("state").textContent=msg??{idle:"",listen:"Ouvindo",think:"Pensando",speak:"Falando. Toque no microfone para parar."}[m];
   $("mic").classList.toggle("on",voice);$("mic").setAttribute("aria-label",voice?"Encerrar conversa por voz":"Conversar por voz");const w=m=="think"||cur;$("send").innerHTML=w?STOP:ARROW;$("send").setAttribute("aria-label",w?"Cancelar resposta":"Enviar")}
 
 function system(){return [S.persona,`Seu nome é ${S.cname}.`,SASS[S.sass],S.about.trim()&&"Sobre a pessoa: "+S.about.trim(),RULES].filter(Boolean).join("\n\n")}
@@ -194,7 +196,7 @@ const talk=()=>voice||S.always;
 /* Resposta: o modelo principal comeca; se nada chegar em 5 s, um segundo entra em paralelo e vale o primeiro que responder. */
 function send(t){t=t.trim();if(!t||cur)return;hush();H.push({r:"u",t});persist();ask()}
 function ask(){
-  drop();error=null;info="";
+  drop();error=null;info="";note="";turn={};
   if(!N||!N.hasKey(S.provider))return fail(`Falta a chave de API (${NAMES[S.provider]}). Abra os Ajustes no canto superior e cole a chave, ou escolha outro serviço lá.`);
   const m=S.models[S.provider].trim();
   if(!m)return fail("Falta o nome do modelo. Preencha nos Ajustes.");
@@ -241,15 +243,15 @@ function onErr(id,st,d){
     st>=500?"O serviço está sobrecarregado agora. Tente de novo em alguns instantes. "+d:`Erro ${st} do serviço. `+d);
 }
 function finish(){keepText();if(talk())feed(true);drop();render();if(held)return;if(pend.length)set("speak");else after()}
-function after(){heard=Date.now();voice?listen():set("idle",info)}
+function after(){heard=Date.now();voice?listen():set("idle",note||info)}
 
 /* Fala: a primeira frase sai assim que fica pronta; o resto vai em blocos maiores. */
-let pend=[],seq=0,player=null,noNatural=false,note="";
+let pend=[],seq=0,player=null,note="",turn={},cool={},lastWhy="";
 function feed(end){
   for(;;){
     const rest=cur.text.slice(cur.said);if(!rest.trim())return;
     let seg=end?rest:"";
-    if(!end||!cur.segs){const m=rest.match(cur.segs?/^[\s\S]{140,}?[.!?…\n](?=\s)/:/^[\s\S]{20,}?[.!?…\n](?=\s)/);if(m)seg=m[0]}
+    if(!end||!cur.segs){const m=rest.match(cur.segs?/^[\s\S]{450,}?[.!?…\n](?=\s)/:/^[\s\S]{50,}?[.!?…\n](?=\s)/);if(m)seg=m[0]}
     if(!seg||!end&&(seg.split("```").length%2==0))return;
     if(seg.split("```").length%2==0)seg=rest;
     cur.said+=seg.length;cur.segs++;say(plain(seg));
@@ -257,24 +259,49 @@ function feed(end){
 }
 const STYLE="Cientista idoso, brilhante e rabugento: voz rouca e áspera, impaciente e sarcástica, fala rápida, em português do Brasil";
 const maker=v=>v.startsWith("x:")?"grok":v.startsWith("g:")?"gemini":"";
+const other={grok:"g:Algenib",gemini:"x:sirius"};
+function vox(){const by=maker(S.voice);return by&&!N.hasKey(by)&&N.hasKey(maker(other[by]))?other[by]:S.voice}
+/* Uma resposta usa sempre uma voz so: se a natural falhar, tenta outro modelo com a mesma voz e nunca mistura. */
 function say(text){
-  if(!text.trim())return;
-  const it={id:"t"+(++seq)+"-"+Date.now(),text};pend.push(it);
-  const by=maker(S.voice);
-  if(by&&N.hasKey(by)&&!noNatural){
-    it.wait=setTimeout(()=>device(it,"demorou"),12000);
-    if(by=="grok")N.request(it.id,"grok","https://api.grok.com/v1/tts",JSON.stringify({Authorization:"Bearer {{KEY}}"}),JSON.stringify({text:`<lower-pitch>${text.replace(/[<>]/g,"")}</lower-pitch>`,voice_id:S.voice.slice(2),language:"pt-BR"}),false);
-    else     N.request(it.id,"gemini","https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",JSON.stringify({"x-goog-api-key":"{{KEY}}"}),
-      JSON.stringify({contents:[{role:"user",parts:[{text,speech_metadata:{style:STYLE}}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{voice:S.voice.slice(2)}}}}),false);
-  }else it.dev=true;
+  if(!text.trim()||turn.mute)return;
+  const v=vox(),it={id:"",text,v,by:maker(v),tried:[]};pend.push(it);
+  if(!it.by||turn.dev)it.dev=true;else if(!N.hasKey(it.by))return lost(it,"falta a chave");else synth(it);
+  if(!it.id)it.id=newId();
+  if(!pend.includes(it))return;
   if(!held)set("speak",note||undefined);pump();
 }
-function device(it,why){if(!pend.includes(it)||it.dev||it.src)return;clearTimeout(it.wait);N.cancel(it.id);it.dev=true;note=`Voz natural indisponível (${why}). Usando a voz do celular.`;if(mode=="speak")set("speak",note);pump()}
+const newId=()=>"t"+(++seq)+"-"+Date.now();
+const ENGINES={gemini:["gemini-3.8-flash-lite-tts","gemini-3.8-flash-tts"],grok:["grok","grok "]};
+function synth(it){
+  const m=ENGINES[it.by].find(x=>!it.tried.includes(x)&&!(cool[x.trim()]>Date.now()));
+  if(!m)return lost(it,it.why||lastWhy||"limite de uso");
+  it.tried.push(m);it.id=newId();
+  it.wait=setTimeout(()=>{N.cancel(it.id);it.why="demorou";synth(it)},20000);
+  if(it.by=="grok")N.request(it.id,"grok","https://api.grok.com/v1/tts",JSON.stringify({Authorization:"Bearer {{KEY}}"}),JSON.stringify({text:`<lower-pitch>${it.text.replace(/[<>]/g,"")}</lower-pitch>`,voice_id:it.v.slice(2),language:"pt-BR"}),false);
+  else N.request(it.id,"gemini",`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,JSON.stringify({"x-goog-api-key":"{{KEY}}"}),
+    JSON.stringify({contents:[{role:"user",parts:[{text:it.text,speech_metadata:{style:STYLE}}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{voice:it.v.slice(2)}}}}),false);
+}
+function lost(it,why){
+  const i=pend.indexOf(it);if(i<0)return;
+  const dev=S.robot&&!turn.natural,rest=pend.slice(i);
+  rest.forEach(x=>{clearTimeout(x.wait);if(x.id&&!x.src&&!x.dev)N.cancel(x.id)});
+  note=`Voz natural indisponível (${why}). `+(dev?"Usando a voz do celular.":"Resposta em texto.");
+  if(dev){turn.dev=true;rest.forEach(x=>{x.dev=true;x.id=newId()})}
+  else{turn.mute=true;rest.forEach(x=>{if(x.src)URL.revokeObjectURL(x.src)});pend=pend.slice(0,i)}
+  if(held)return;
+  if(pend.length)set("speak",note);else if(cur)set("think",note);
+  pump();
+}
 function onVoice(r){
-  const it=pend.find(x=>x.id==r.id);if(!it||it.dev)return;clearTimeout(it.wait);
+  const it=pend.find(x=>x.id==r.id);if(!it||it.dev||it.src)return;clearTimeout(it.wait);
   const j=json(r.body),d=j.audio||(j.candidates?.[0]?.content?.parts||[]).map(p=>p.inlineData?.data).find(Boolean);
-  if(r.status!=200||!d){if([400,403,404].includes(r.status))noNatural=true;return device(it,r.status==429?"limite de uso":"erro "+r.status+(why(j)?": "+why(j).slice(0,90):""))}
-  note="";it.src=j.audio?mp3(d):wav(d);pump();
+  if(r.status!=200||!d){
+    const w=why(j),k=it.tried[it.tried.length-1].trim(),day=/day/i.test(r.body);
+    it.why=lastWhy=r.status==429?(day?"limite diário de uso":"limite por minuto"):r.status?"erro "+r.status+(w?": "+w.slice(0,90):""):"sem conexão";
+    if(r.status==429)cool[k]=Date.now()+(day?3600000:60000);else if([400,401,402,403,404].includes(r.status))cool[k]=Infinity;
+    return synth(it);
+  }
+  it.src=j.audio?mp3(d):wav(d);pump();
 }
 function mp3(b64){const raw=atob(b64);return URL.createObjectURL(new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:"audio/mpeg"}))}
 function wav(b64){
@@ -306,7 +333,7 @@ function pump(){
   if(it.on)return;
   if(it.dev||it.src)watch();
   if(it.dev){it.on=true;N.say(it.id,it.text,+S.pitch,+S.rate,maker(S.voice)?"":S.voice)}
-  else if(it.src){it.on=true;const a=player=new Audio(it.src),bad=()=>{if(pend[0]!==it||it.dev)return;it.on=false;it.dev=true;pump()};
+  else if(it.src){it.on=true;turn.natural=true;const a=player=new Audio(it.src),bad=()=>{if(pend[0]!==it||player!==a||held)return;if(it.again)return spoke(it.id);it.again=true;it.on=false;pump()};
     a.playbackRate=+S.rate;a.onended=()=>spoke(it.id);a.onerror=bad;a.play().catch(bad)}
 }
 function spoke(id){if(pend[0]?.id!=id)return;const it=pend.shift();if(it.src)URL.revokeObjectURL(it.src);pump()}
@@ -316,7 +343,7 @@ function hush(mic){
   if(player){player.onended=player.onerror=null;player.pause();player=null}
   if(N){N.stopSpeak();if(!mic)N.stopListen()}
 }
-function listen(){N.watch(false,0);set("listen");level=0;N.listen()}
+function listen(){N.watch(false,0);set("listen",note?note+" Ouvindo":undefined);level=0;N.listen()}
 function onNative(e,d){
   if(e=="chunk")return onChunk(JSON.parse(d));
   if(e=="http")return onHttp(JSON.parse(d));
@@ -369,13 +396,13 @@ function voices(){const l=N?JSON.parse(N.voices()):[];if(S.voice&&!maker(S.voice
 function fields(){$("urlL").hidden=S.provider!="openai";$("model").value=S.models[S.provider];$("key").value="";const p=PAIRS[S.provider];$("speedL").hidden=!p;$("speed").innerHTML="";if(p){[[p[0],"Mais rápidas"],[p[1],"Mais inteligentes"],["","Outro modelo"]].forEach(o=>$("speed").append(new Option(o[1],o[0])));$("speed").value=p.includes(S.models[S.provider])?S.models[S.provider]:""}$("keyL").textContent="Chave de API"+(PAIRS[S.provider]||S.provider=="claude"?" ("+NAMES[S.provider]+")":"");
   const has=N&&N.hasKey(S.provider);$("key").placeholder=has?"Chave salva. Cole outra para trocar":"Cole sua chave aqui";
   $("keyS").textContent="A chave fica guardada só neste celular e vai apenas para o serviço escolhido."}
-$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate","barge"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;$("bg").checked=S.bg;voices();fields();pages("cfg");$("cfg").scrollTop=0};
+$("open").onclick=()=>{voice=false;hush();set(cur?"think":"idle","");["provider","url","cname","sass","about","persona","pitch","rate","barge"].forEach(k=>$(k).value=S[k]);$("always").checked=S.always;$("robot").checked=S.robot;$("bg").checked=S.bg;voices();fields();pages("cfg");$("cfg").scrollTop=0};
 function keep(){S.models={...S.models,[S.provider]:$("model").value.trim()};if($("key").value.trim()&&N)N.saveKey(S.provider,$("key").value)}
 $("provider").onchange=()=>{keep();S.provider=$("provider").value;const v=maker($("voice").value);if(v&&S.provider=="grok"&&v!="grok")$("voice").value="x:sirius";if(v&&S.provider=="gemini"&&v!="gemini")$("voice").value="g:Algenib";fields()};
-function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice","barge"].forEach(k=>S[k]=$(k).value);bump=0;S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;S.bg=$("bg").checked;save("cfg",S);hush();noNatural=false;note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
+function closeCfg(){keep();["url","sass","about","persona","pitch","rate","voice","barge"].forEach(k=>S[k]=$(k).value);bump=0;S.cname=$("cname").value.trim()||DEF.cname;S.always=$("always").checked;S.robot=$("robot").checked;S.bg=$("bg").checked;save("cfg",S);hush();cool={};note="";$("cfg").hidden=true;error=null;set(cur?"think":"idle");render()}
 $("close").onclick=closeCfg;
 $("reset").onclick=()=>$("persona").value=PERSONA;
-$("test").onclick=()=>{if(!N)return;hush();noNatural=false;note="";["voice","pitch","rate"].forEach(k=>S[k]=$(k).value);if($("key").value.trim())keep();$("vmsg").textContent=maker(S.voice)&&!N.hasKey(maker(S.voice))?`Esta voz precisa de uma chave do ${NAMES[maker(S.voice)]}. Usando a do celular.`:"Preparando a voz";say("Parabéns, você descobriu o botão de testar voz. A ciência nunca mais será a mesma.")};
+$("test").onclick=()=>{if(!N)return;hush();cool={};note="";turn={};S.robot=$("robot").checked;["voice","pitch","rate"].forEach(k=>S[k]=$(k).value);if($("key").value.trim())keep();$("vmsg").textContent=maker(S.voice)&&!N.hasKey(maker(S.voice))?`Esta voz precisa de uma chave do ${NAMES[maker(S.voice)]}. `:"Preparando a voz";say("Parabéns, você descobriu o botão de testar voz. A ciência nunca mais será a mesma.")};
 $("voice").onchange=dev;
 $("speed").onchange=()=>{$("model").value=$("speed").value||$("model").value};
 function dev(){$("devV").hidden=!!maker($("voice").value)}
