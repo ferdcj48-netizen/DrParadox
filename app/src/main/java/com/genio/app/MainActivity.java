@@ -280,13 +280,17 @@ public class MainActivity extends Activity {
     }
 
     private static String read(InputStream in) throws java.io.IOException {
-        if (in == null) return "";
+        return new String(readBytes(in), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readBytes(InputStream in) throws java.io.IOException {
+        if (in == null) return new byte[0];
         try (InputStream s = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
             while ((n = s.read(buf)) > 0) out.write(buf, 0, n);
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            return out.toByteArray();
         }
     }
 
@@ -408,7 +412,9 @@ public class MainActivity extends Activity {
                     int code = c.getResponseCode();
                     if (code >= 400) result = read(c.getErrorStream());
                     else if (stream) result = readEvents(id, c.getInputStream());
-                    else result = read(c.getInputStream());
+                    else if (String.valueOf(c.getContentType()).startsWith("audio/")) {
+                        result = "{\"audio\":\"" + java.util.Base64.getEncoder().encodeToString(readBytes(c.getInputStream())) + "\"}";
+                    } else result = read(c.getInputStream());
                     status = code;
                 } catch (Exception e) {
                     result = String.valueOf(e.getMessage());
