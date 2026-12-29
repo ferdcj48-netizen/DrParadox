@@ -46,6 +46,12 @@ header,#stage,#log,#state,#bar{position:relative}
 #bar .btns .go{margin-left:auto}
 #menu{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:6px 4px 10px}
 #menu button{display:flex;align-items:center;gap:10px;background:#26235a;border-radius:16px}
+#tool{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 4px 6px 10px}
+#tool b{color:var(--sig);flex:1 1 100%;font-weight:600}
+#tool select{width:auto;flex:1;min-width:0;margin:0;padding:10px}
+.made img,.made video{display:block;max-width:100%;max-height:60vh;border-radius:12px;background:#05050b}
+.made .acts{display:flex;flex-wrap:wrap;gap:4px 16px}
+.made .acts button{color:var(--sig);padding:0}
 #atts{display:flex;flex-wrap:wrap;gap:8px;padding:6px 4px}
 .file{display:inline-flex;align-items:center;gap:8px;max-width:100%;background:#26235a;border-radius:14px;padding:6px 10px;font-size:14px}
 .file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -88,7 +94,7 @@ small{color:var(--dim);display:block;margin-top:6px;font-size:14px}
 <button id="stage" aria-label="Conversar por voz"><canvas id="scope"></canvas></button>
 <main id="log"></main>
 <div id="state" role="status"></div>
-<div id="bar"><div id="menu" hidden><button data-k="image/*"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>Foto</button><button data-k="video/*"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 11l6-3v8l-6-3"/></svg>Vídeo</button><button data-k="audio/*"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>Áudio</button><button data-k="*/*"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>Documento</button></div><div id="atts" hidden></div><input type="file" id="file" hidden><textarea id="txt" rows="1" placeholder="Pergunte algo" aria-label="Mensagem"></textarea><div class="btns">
+<div id="bar"><div id="menu" hidden><button data-k="image/*"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>Foto</button><button data-k="video/*"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 11l6-3v8l-6-3"/></svg>Vídeo</button><button data-k="audio/*"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>Áudio</button><button data-k="*/*"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg>Documento</button><button data-t="image"><svg viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>Criar imagem</button><button data-t="video"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Criar vídeo</button></div><div id="tool" hidden><b id="tname"></b><select id="ratio" aria-label="Formato"></select><select id="secs" aria-label="Duração"></select><button id="tx" aria-label="Sair da criação">✕</button></div><div id="atts" hidden></div><input type="file" id="file" hidden><textarea id="txt" rows="1" placeholder="Pergunte algo" aria-label="Mensagem"></textarea><div class="btns">
 <button class="round" id="plus" aria-label="Anexar arquivo" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <button class="round" id="mic" aria-label="Conversar por voz"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
 <button class="round go" id="send" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div>
@@ -144,7 +150,8 @@ const SASS=["Sarcasmo leve: provoque com carinho.","Sarcasmo ácido: provoque ba
 const RULES=`Regras fixas:
 - Isto pode ser lido em voz alta: responda curto (2 a 5 frases) e em texto corrido, a menos que a pessoa peça detalhes, código ou lista.
 - Se a pessoa estiver sofrendo de verdade, em perigo ou falando de saúde ou segurança, largue o sarcasmo e ajude com seriedade.
-- Você é uma IA. Se perguntarem a sério, confirme.`;
+- Você é uma IA. Se perguntarem a sério, confirme.
+- Você não cria nem edita imagens ou vídeos pela conversa. Se pedirem, diga para tocar no + e escolher Criar imagem ou Criar vídeo.`;
 const DEF={provider:"grok",models:{grok:"grok-4.3",gemini:"gemini-3.5-flash-lite",claude:"claude-haiku-5-5",openai:""},url:"https://api.openai.com/v1",cname:"Dr. Paradoxo",sass:"1",about:"",persona:PERSONA,pitch:.8,rate:1.15,voice:"x:sirius",always:false,bg:true,barge:"9",robot:false};
 const N=window.Native;
 const load=(k,d)=>{try{return JSON.parse(N?N.load(k):localStorage.getItem(k))||d}catch(e){return d}};
@@ -154,9 +161,9 @@ const SAVED=load("cfg",{});let seq=0;let S={...DEF,...SAVED,models:{...DEF.model
 if(!chats){const h=load("chat",[]);chats=h.length?[{id:Date.now(),t:Date.now(),m:h}]:[]}
 let C=chats[0]||null,H=C?C.m:[],photo=load("photo","");
 function persist(){if(!C){C={id:Date.now(),m:H};chats.unshift(C)}C.m=H;C.t=Date.now();chats=[C,...chats.filter(x=>x!==C)];chats.splice(60).forEach(purge);save("chats",chats)}
-function show(c){queued=null;att.forEach(dropAtt);att=[];tray();drop();hush();voice=false;error=null;info="";C=c;H=c?c.m:[];pages();set("idle","");render()}
-let att=[],queued=null;
-function purge(c){c.m.forEach(m=>(m.f||[]).forEach(x=>{if(N&&!x.uri)N.dropFile(x.id)}))}
+function show(c){pickTool(null);queued=null;att.forEach(dropAtt);att=[];tray();drop();hush();voice=false;error=null;info="";C=c;H=c?c.m:[];pages();set("idle","");render()}
+let att=[],queued=null,tool=null;
+function purge(c){c.m.forEach(m=>{(m.f||[]).forEach(x=>{if(N&&!x.uri)N.dropFile(x.id)});if(N&&m.g)N.dropFile(m.g.id)})}
 function dropAtt(x){if(!N)return;if(x.up)N.cancel(x.id);else if(!x.uri)N.dropFile(x.id)}
 function pages(id){["chats","prof","cfg"].forEach(p=>$(p).hidden=p!=id)}
 const PAIRS={gemini:["gemini-3.5-flash-lite","gemini-3.6-flash"],grok:["grok-4.3","grok-4.7"]},NAMES={grok:"Grok",gemini:"Gemini",claude:"Claude",openai:"serviço"};
@@ -176,7 +183,7 @@ function render(){
     [IDEAS.slice(0,3),IDEAS.slice(3)].forEach(l=>{const w=document.createElement("div");w.className="row";l.forEach(q=>{const b=document.createElement("button");b.textContent=q;b.onclick=()=>send(q);w.append(b)});d.append(w)});
     L.append(d);
   }
-  H.forEach(m=>{const d=document.createElement("div");d.className=m.r;if(m.r=="u"){(m.f||[]).forEach(x=>d.append(chip(x)));d.append(m.t)}else d.innerHTML=md(m.t);L.append(d)});
+  H.forEach(m=>{const d=document.createElement("div");d.className=m.r;if(m.r=="u"){(m.f||[]).forEach(x=>d.append(chip(x)));d.append(m.t)}else{d.innerHTML=md(m.t);if(m.g)d.prepend(made(m.g))}L.append(d)});
   if(cur&&cur.text){const d=document.createElement("div");d.className="a";d.id="live";d.innerHTML=md(cur.text);L.append(d)}
   const wait=!cur&&H.length&&H[H.length-1].r=="u";
   if(error||wait){const d=document.createElement("div");d.className="e";d.textContent=error||"Esta pergunta ficou sem resposta.";
@@ -193,7 +200,7 @@ const RECENT=8;
 function turns(){
   const o=[],h=H.slice(-24);
   h.forEach((m,i)=>{
-    let f=m.f||[],t=m.t;
+    let f=m.f||[],t=m.t;if(m.g)t=(t+(m.g.k=="image"?"\n[Criei a imagem pedida.]":"\n[Criei o vídeo pedido.]")).trim();if(m.tool)t="[Pedido para a ferramenta de criação] "+t;
     if(f.length&&i<h.length-RECENT){t=(t+"\n[Anexo anterior: "+f.map(x=>x.name).join(", ")+"]").trim();f=[]}
     if(f.length&&!t)t="Analise o anexo.";
     const l=o[o.length-1];if(l&&l.r==m.r){l.t+="\n"+t;l.f=l.f.concat(f)}else o.push({r:m.r,t,f});
@@ -242,12 +249,15 @@ const talk=()=>voice||S.always;
 /* Resposta: o modelo principal comeca; se nada chegar em 5 s, um segundo entra em paralelo e vale o primeiro que responder. */
 function send(t){
   t=t.trim();if(!t&&!att.length||cur)return;hush();menu(false);
+  if(tool&&!t){voice=false;return set("idle","Descreva o que você quer criar ou mudar.")}
   if(att.some(x=>x.up)){queued=t;return set("think","Enviando o arquivo")}
   const m={r:"u",t};if(att.length){m.f=att.map(({up,...x})=>x);att=[];tray()}
+  if(tool){m.tool=tool.k=="video"?{k:"video",ratio:$("ratio").value,secs:$("secs").value,prev:tool.prev}:{k:"image",ratio:$("ratio").value};pickTool(null)}
   H.push(m);persist();ask();
 }
 function ask(){
   drop();error=null;info="";note="";turn={};
+  if(H[H.length-1].tool)return make(H[H.length-1]);
   const prov=N?route():S.provider;if(!prov)return fail("Este tipo de arquivo só funciona com o Gemini. Cole uma chave dele nos Ajustes, em Serviço de IA.");
   if(!N||!N.hasKey(prov))return fail(`Falta a chave de API (${NAMES[prov]}). Abra os Ajustes no canto superior e cole a chave, ou escolha outro serviço lá.`);
   const m=S.models[prov].trim(),heavy=(H[H.length-1].f||[]).length>0;
@@ -263,7 +273,7 @@ function drop(){if(!cur)return;clearTimeout(cur.hedge);clearTimeout(cur.limit);c
 function fail(m){drop();hush();error=m;voice=false;set("idle");render()}
 function keepText(){const t=cur.text.trim();if(t){H.push({r:"a",t});if(H.length>300)H=H.slice(-300);persist()}}
 function unqueue(){if(queued==null)return;$("txt").value=queued;queued=null;grow()}
-function cancel(){unqueue();if(cur){keepText();drop()}voice=false;hush();set("idle","");render()}
+function cancel(){unqueue();const mk=cur&&cur.make;if(cur){keepText();drop()}voice=false;hush();set("idle",mk?"Cancelado. O Google ainda pode cobrar por este pedido.":"");render()}
 function onChunk(r){
   if(!cur||!cur.ids.has(r.id)||cur.win&&cur.win!=r.id)return;
   const j=json(r.body);if(j.error||j.type=="error"||j.type=="response.failed")return onErr(r.id,+j.error?.code||503,why(j));
@@ -276,6 +286,7 @@ function onChunk(r){
 }
 function onHttp(r){
   if(r.id[0]=="u")return onUpload(r);
+  if(r.id[0]=="m")return onMade(r);
   if(r.id[0]=="t")return onVoice(r);
   if(!cur||!cur.ids.has(r.id)||cur.win&&cur.win!=r.id)return;
   if(r.status!=200)return onErr(r.id,r.status,why(json(r.body))||(r.status?"":r.body));
@@ -365,6 +376,62 @@ function onUpload(r){
   att=att.filter(y=>y!==x);tray();const w=why(json(r.body));
   const m=`Não consegui enviar "${x.name}". `+(r.status==429?"Limite de uso do Gemini atingido.":r.status==0?"Confira a internet e tente de novo.":w||"O Gemini não conseguiu abrir o arquivo.");
   if(queued!=null){unqueue();voice=false;set("idle",m)}else say1(m);
+}
+
+/* Criacao: Nano Banana para imagens e Gemini Omni para videos, com a chave do Gemini. */
+const API="https://generativelanguage.googleapis.com/v1beta/",BANANA=["gemini-nano-banana-3","gemini-nano-banana-2.1"],OMNI="gemini-omni-1.2-flash";
+function pickTool(t){
+  tool=t;$("tool").hidden=!t;$("txt").placeholder=!t?"Pergunte algo":t.prev||att.length?"Diga o que mudar":t.k=="image"?"Descreva a imagem":"Descreva o vídeo";if(!t)return;
+  const opt=(e,l)=>{$(e).innerHTML="";l.forEach(o=>$(e).append(new Option(o[1],o[0])))},vid=t.k=="video",ed=vid&&(t.prev||att.some(x=>x.k=="video"));
+  $("tname").textContent=vid?(ed?"Editar vídeo, cerca de US$ 0,07 por segundo":"Criar vídeo"):"Imagem com Nano Banana, cerca de US$ 0,03";
+  opt("ratio",vid?[["16:9","Deitado 16:9"],["9:16","Em pé 9:16"]]:[["","Formato automático"],["1:1","Quadrado 1:1"],["3:4","Retrato 3:4"],["9:16","Em pé 9:16"],["4:3","Paisagem 4:3"],["16:9","Deitado 16:9"]]);
+  opt("secs",[["5s","5 segundos"],["10s","10 segundos"],["15s","15 segundos"]]);
+  if(vid&&!ed)price();
+  $("secs").hidden=!vid||ed;$("ratio").hidden=ed;
+}
+function price(){$("tname").textContent="Criar vídeo, cerca de US$ "+(parseInt($("secs").value)*.07).toFixed(2).replace(".",",")}
+function make(m){
+  const f=m.f||[],img=m.tool.k=="image";
+  if(!N||!N.hasKey("gemini"))return fail("Criar imagens e vídeos precisa de uma chave do Gemini com faturamento ativado. Cole a chave nos Ajustes, em Serviço de IA.");
+  if(f.some(a=>a.k!="image"&&(img||a.k!="video")))return fail(img?"Para imagens, anexe só fotos.":"Para vídeos, anexe só fotos ou um vídeo.");
+  cur={prov:"gemini",make:m.tool.k,ids:new Map(),win:null,text:"",said:0,segs:0,hedged:true,t0:Date.now(),req:m,n:0};
+  set("think",img?"Criando a imagem":"Criando o vídeo. Pode levar alguns minutos");render();fireMake();limit(img?240000:660000);
+}
+function fireMake(){
+  const m=cur.req,o=m.tool,f=m.f||[],img=o.k=="image",id="m"+Date.now()+"-"+(++seq),file="g"+id+(img?".png":".mp4");cur.ids.set(id,file);
+  if(img){
+    const c={imageSize:"1K"};if(o.ratio)c.aspectRatio=o.ratio;
+    return N.create(id,API+"models/"+BANANA[cur.n]+":generateContent",JSON.stringify({contents:[{role:"user",parts:[...f.map(a=>({inlineData:{mimeType:"image/jpeg",data:body(a)}})),{text:m.t}]}],generationConfig:{responseModalities:["TEXT","IMAGE"],imageConfig:c}}),file);
+  }
+  const input=[...f.map(a=>a.k=="video"?{type:"video",uri:a.uri}:{type:"image",data:body(a),mime_type:"image/jpeg"}),{type:"text",text:m.t}],ed=o.prev||f.some(a=>a.k=="video");
+  N.create(id,API+"interactions",JSON.stringify({model:OMNI,input,...(o.prev?{previous_interaction_id:o.prev}:{}),response_format:{type:"video",delivery:"uri",...(ed?{}:{resolution:"720p",aspect_ratio:o.ratio,duration:o.secs})}}),file);
+}
+function onMade(r){
+  if(!cur||!cur.ids.has(r.id))return;const file=cur.ids.get(r.id),j=json(r.body),k=cur.make,w=why(j)||(r.status?"":r.body);
+  if(r.status==200&&j.saved){
+    H.push({r:"a",t:"",g:{id:file,k,mime:j.mime||(k=="image"?"image/png":"video/mp4"),iid:j.iid||""}});persist();drop();render();return after();
+  }
+  const bill=/free.?tier|limit: 0\b|billing|FAILED_PRECONDITION/i.test(r.body);
+  if(k=="image"&&!bill&&cur.n==0&&[404,429,500,503].includes(r.status)){cur.ids.clear();cur.n=1;return fireMake()}
+  fail(bill?"O Google só libera criação de imagens e vídeos com faturamento ativado na conta do Gemini. Ative no Google AI Studio. "+w:
+    r.status==200?"O Google não criou este conteúdo. Pode ter sido barrado pelas regras dele: tente descrever de outro jeito. "+(j.text||"").slice(0,300):
+    r.status==429?"Limite de uso do Gemini atingido. Espere um pouco. "+w:
+    r.status==0?"A conexão caiu antes de terminar. "+w:
+    r.status>=500?"O serviço do Google está sobrecarregado. Tente de novo em alguns instantes. "+w:`O Google recusou o pedido (erro ${r.status}). `+w);
+}
+function made(g){
+  const d=document.createElement("div"),e=document.createElement(g.k=="image"?"img":"video"),a=document.createElement("div"),b=(t,f)=>{const x=document.createElement("button");x.textContent=t;x.onclick=f;a.append(x)};
+  d.className="made";a.className="acts";e.src=N?N.mediaPath(g.id):"";if(g.k=="image")e.alt="Imagem criada";else{e.controls=true;e.playsInline=true;e.preload="metadata";e.setAttribute("controlslist","nofullscreen nodownload")}
+  e.onload=e.onloadedmetadata=()=>{const L=$("log");if(d.parentNode&&d.parentNode===L.lastElementChild)L.scrollTop=L.scrollHeight};
+  e.onerror=()=>e.replaceWith("Este arquivo não está mais no celular.");
+  b("Salvar na galeria",()=>N.saveMedia(g.id,g.mime));
+  if(g.k=="image"){b("Editar",()=>reuse(g,"image"));b("Virar vídeo",()=>reuse(g,"video"))}
+  else if(g.iid)b("Editar",()=>{if(cur)return;pickTool({k:"video",prev:g.iid});$("txt").focus()});
+  d.append(e,a);return d;
+}
+async function reuse(g,k){
+  if(cur)return;const raw=atob(N.readB64(g.id));
+  try{await attach(new File([Uint8Array.from(raw,c=>c.charCodeAt(0))],"Imagem criada.png",{type:g.mime}));pickTool({k});$("txt").focus()}catch(x){say1(typeof x=="string"?x:"Não consegui abrir esta imagem.")}
 }
 
 /* Fala: a primeira frase sai assim que fica pronta; o resto vai em blocos maiores. */
@@ -471,6 +538,7 @@ function onNative(e,d){
   if(e=="http")return onHttp(JSON.parse(d));
   if(e=="paused"){voice=false;hush();set(cur?"think":"idle");return}
   if(e=="stopVoice")return cancel();
+  if(e=="saved")return say1(d=="ok"?"Salvo na galeria, na pasta Dr Paradoxo.":d=="old"?"Salvar na galeria precisa do Android 10 ou mais novo.":"Não consegui salvar o arquivo.");
   if(e=="barge")return barge();
   if(e=="ttsDone")return spoke(d);
   if(e=="ttsError"){if(!pend.length)return;hush();voice=false;return set(cur?"think":"idle","Seu celular não tem voz em português. Instale nas configurações de conversão de texto em voz.")}
@@ -495,7 +563,10 @@ function grow(){const t=$("txt");t.style.height="46px";t.style.height=Math.min(1
 $("txt").oninput=grow;
 $("plus").onclick=()=>menu($("menu").hidden);
 document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{menu(false);const i=$("file");i.value="";i.accept=b.dataset.k;i.click()});
-$("file").onchange=async e=>{const f=e.target.files[0];if(!f||!N)return;try{say1("Abrindo o arquivo");await attach(f);say1("")}catch(x){say1(typeof x=="string"?x:"Não consegui abrir este arquivo.")}};
+document.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{menu(false);pickTool({k:b.dataset.t});$("txt").focus()});
+$("secs").onchange=price;
+$("tx").onclick=()=>pickTool(null);
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f||!N)return;try{say1("Abrindo o arquivo");await attach(f);if(tool)pickTool(tool);say1("")}catch(x){say1(typeof x=="string"?x:"Não consegui abrir este arquivo.")}};
 const when=t=>{const d=new Date(t);return d.toDateString()==new Date().toDateString()?d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})};
 const PAL=[["#5fdcff","#3b2fa8"],["#ff6fae","#4a1c8c"],["#ffd08a","#a8325e"],["#8dffcf","#14558c"]];
 function list(){

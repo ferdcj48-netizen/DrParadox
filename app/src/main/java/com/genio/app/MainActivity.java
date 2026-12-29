@@ -2,6 +2,7 @@ package com.genio.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -15,6 +16,7 @@ import android.media.audiofx.NoiseSuppressor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -75,6 +77,7 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(0xFF07070F);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setAllowFileAccess(true);
         web.getSettings().setTextZoom(100);
         web.getSettings().setMediaPlaybackRequiresUserGesture(false);
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
@@ -386,7 +389,7 @@ public class MainActivity extends Activity {
         }
 
         private File attachment(String id) {
-            if (!id.matches("[A-Za-z0-9-]+")) throw new IllegalArgumentException("id");
+            if (!id.matches("[A-Za-z0-9-]+(\\.[a-z0-9]{1,5})?")) throw new IllegalArgumentException("id");
             File dir = new File(getFilesDir(), "anexos");
             dir.mkdirs();
             return new File(dir, id);
@@ -488,6 +491,120 @@ public class MainActivity extends Activity {
                 }
                 running.remove(id);
                 send("http", id, status, result);
+            }).start();
+        }
+
+        /** Pede uma imagem ou um video ao Gemini e guarda o resultado direto em arquivo. */
+        @JavascriptInterface public void create(String id, String url, String body, String saveAs) {
+            final String api = "https://generativelanguage.googleapis.com/v1beta/";
+            new Thread(() -> {
+                int status = 0;
+                String result;
+                try {
+                    if (!url.startsWith(api)) throw new java.io.IOException("Endereço inválido");
+                    running.put(id, (HttpURLConnection) new URL(api).openConnection());
+                    HttpURLConnection c = open(id, url, "POST");
+                    c.setReadTimeout(600000);
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    try (OutputStream o = c.getOutputStream()) {
+                        o.write(body.getBytes(StandardCharsets.UTF_8));
+                    }
+                    status = c.getResponseCode();
+                    if (status >= 400) {
+                        result = read(c.getErrorStream());
+                    } else {
+                        MediaResult m = new MediaResult(new JSONObject(read(c.getInputStream())));
+                        boolean saved = true;
+                        if (m.data != null) {
+                            try (OutputStream o = new FileOutputStream(attachment(saveAs))) {
+                                o.write(java.util.Base64.getDecoder().decode(m.data));
+                            }
+                        } else if (m.fileId() != null) {
+                            download(id, api + "files/" + m.fileId(), attachment(saveAs));
+                        } else {
+                            saved = false;
+                        }
+                        result = new JSONObject().put("saved", saved).put("mime", m.mime).put("iid", m.id)
+                                .put("text", m.text).toString();
+                    }
+                } catch (Exception e) {
+                    status = 0;
+                    result = String.valueOf(e.getMessage());
+                }
+                if (running.remove(id) == null) attachment(saveAs).delete();
+                send("http", id, status, result);
+            }).start();
+        }
+
+        private void download(String id, String file, File target) throws Exception {
+            for (int i = 0; ; i++) {
+                HttpURLConnection c = open(id, file, "GET");
+                if (c.getResponseCode() != 200) throw new java.io.IOException("Erro " + c.getResponseCode() + " ao buscar o vídeo");
+                String state = new JSONObject(read(c.getInputStream())).optString("state");
+                if ("ACTIVE".equals(state)) break;
+                if ("FAILED".equals(state) || i > 60) throw new java.io.IOException("O vídeo não ficou pronto");
+                Thread.sleep(3000);
+            }
+            HttpURLConnection c = open(id, file + ":download?alt=media", "GET");
+            int code = c.getResponseCode();
+            for (int hop = 0; hop < 3 && code >= 300 && code < 400; hop++) {
+                URL next = new URL(c.getURL(), c.getHeaderField("Location"));
+                String host = next.getHost();
+                if (!"https".equals(next.getProtocol())
+                        || !(host.endsWith(".googleapis.com") || host.endsWith(".googleusercontent.com"))) {
+                    throw new java.io.IOException("Endereço inesperado");
+                }
+                c = (HttpURLConnection) next.openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(180000);
+                if (running.replace(id, c) == null) throw new java.io.IOException("Cancelado");
+                code = c.getResponseCode();
+            }
+            if (code != 200) throw new java.io.IOException("Erro " + code + " ao baixar o vídeo");
+            try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(target)) {
+                pipe(in, o);
+            }
+        }
+
+        @JavascriptInterface public String mediaPath(String id) { return Uri.fromFile(attachment(id)).toString(); }
+
+        @JavascriptInterface public String readB64(String id) {
+            try {
+                return java.util.Base64.getEncoder().encodeToString(readBytes(new FileInputStream(attachment(id))));
+            } catch (java.io.IOException e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface public void saveMedia(String id, String mime) {
+            if (Build.VERSION.SDK_INT < 29) {
+                emit("saved", "old");
+                return;
+            }
+            new Thread(() -> {
+                boolean video = mime.startsWith("video/");
+                Uri uri = null;
+                try {
+                    ContentValues v = new ContentValues();
+                    v.put("_display_name", "paradoxo-" + System.currentTimeMillis());
+                    v.put("mime_type", mime);
+                    v.put("relative_path", (video ? "Movies" : "Pictures") + "/Dr Paradoxo");
+                    v.put("is_pending", 1);
+                    uri = getContentResolver().insert(video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    try (InputStream in = new FileInputStream(attachment(id)); OutputStream o = getContentResolver().openOutputStream(uri)) {
+                        pipe(in, o);
+                    }
+                    ContentValues done = new ContentValues();
+                    done.put("is_pending", 0);
+                    getContentResolver().update(uri, done, null, null);
+                    emit("saved", "ok");
+                } catch (Exception e) {
+                    if (uri != null) getContentResolver().delete(uri, null, null);
+                    emit("saved", "fail");
+                }
             }).start();
         }
 
